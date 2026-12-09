@@ -12,6 +12,7 @@
   <a href="https://github.com/andrasulthan-alt/OmniBoard/releases/latest"><img src="https://img.shields.io/github/v/release/andrasulthan-alt/OmniBoard?label=release&color=D71921" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-black" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/permissions-0-black" alt="0 permissions">
+  <img src="https://img.shields.io/badge/core-Rust-black" alt="Rust core">
   <img src="https://img.shields.io/badge/license-GPL--3.0-black" alt="GPL-3.0">
 </p>
 
@@ -39,13 +40,15 @@
 **Space-bar trackpad**
 - Hold the space bar, or swipe it sideways, to move the text cursor
 - Letters fade out and the keys turn into a trackpad, like on iPhone
-- Move up or down to change lines
+- Move up or down to change lines (in fields with several lines)
+- Works in password fields too, without reading what's in them
 
 **Look and feel**
 - Dot-matrix font, thin icons, pill-shaped space and enter keys, one red accent
 - Dark, light, or follow the system
 - Vibrate on key press (can be turned off)
 - Hold the emoji key to switch to another keyboard
+- Landscape: the keys get lower and the app stays visible, no full-screen text box
 
 ## Settings
 
@@ -80,7 +83,7 @@ The privacy section shows what the app can and can't do.
 
 Then open OmniBoard, tap **Enable OmniBoard**, then **Switch to OmniBoard**.
 
-Updates install over earlier versions, no need to uninstall. Requires Android 8.0 or newer.
+Updates install over earlier versions, no need to uninstall. Runs on Android 8.0 or newer and is tested on Android 9 to 16 (see below).
 
 ## Verify the APK
 
@@ -90,9 +93,35 @@ Releases are signed with this certificate (SHA-256):
 6F:47:19:47:21:4C:57:B7:F4:62:D3:58:6B:5D:99:63:B0:01:D2:55:7B:2A:E5:5E:F2:01:AB:36:26:BC:67:8B
 ```
 
-## Build
+## How it's built
 
-Every push to `main` builds a release APK with GitHub Actions. Publishing a release attaches the signed APK to it. The project is plain Kotlin with no third-party libraries.
+The keyboard's logic is written in Rust (`rust/core`): key layout, which key a finger hits, shift and caps lock, long-press and delete repeat, the space-bar trackpad, when a capital is due, the enter key, password-field detection and the emoji list. It has no Android code in it and is covered by tests that run on any computer.
+
+The Android part (`app/`, Kotlin) only draws the keys, passes touches to Rust and carries out what Rust answers: type text, delete, move the cursor, vibrate. The two talk through one function (`Native.call`) with JSON. No third-party libraries apart from the Rust crates `serde`, `serde_json` and `jni`.
+
+```
+rust/core       keyboard logic + tests
+rust/android    the JNI bridge, built into libomniboard.so
+app/            Kotlin: drawing, touches, Android APIs
+scripts/        the device test
+```
+
+Every push to `main`:
+
+- checks and tests the Rust core (`cargo fmt`, `clippy`, `test`)
+- builds it for arm64-v8a, armeabi-v7a and x86_64, aligned for phones with 16 KB memory pages
+- builds the release APK; publishing a release attaches the signed APK to it
+- runs the device test: emulators with Android 9, 10, 11, 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji, password, number and search fields, landscape, and that nothing crashed
+
+To build it yourself you need Rust with the Android targets, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), the Android NDK and Gradle:
+
+```
+cd rust
+cargo test
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o ../app/src/main/jniLibs build --release -p omniboard-android
+cd ..
+gradle :app:assembleRelease
+```
 
 ## Credits
 

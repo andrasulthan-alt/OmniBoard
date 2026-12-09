@@ -3,3 +3,6 @@ build/
 local.properties
 *.jks
 *.keystore
+rust/target/
+app/src/main/jniLibs/
+app/src/main/assets/fonts/
