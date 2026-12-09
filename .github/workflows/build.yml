@@ -23,7 +23,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.97.0
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
           components: clippy, rustfmt
 
       - name: Install cargo-ndk
@@ -38,13 +38,13 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Build the Rust core for Android 8 and newer
+      - name: Build the Rust core for every Android phone type (Android 8 and newer)
         working-directory: rust
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 \
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -P 26 \
             -o ../app/src/main/jniLibs build --release -p omniboard-android
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             test -s "../app/src/main/jniLibs/$abi/libomniboard.so"
           done
           ls -la ../app/src/main/jniLibs/*
@@ -115,7 +115,7 @@ jobs:
       - name: Check the Rust core is inside the APK
         run: |
           unzip -l app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-files.txt"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             if ! grep -q "lib/$abi/libomniboard\.so" "$RUNNER_TEMP/apk-files.txt"; then
               echo "::error::lib/$abi/libomniboard.so is missing from the APK"
               exit 1

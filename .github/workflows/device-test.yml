@@ -31,7 +31,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.97.0
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
@@ -42,7 +42,7 @@ jobs:
         working-directory: rust
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 \
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -P 26 \
             -o ../app/src/main/jniLibs build --release -p omniboard-android
           ls -la ../app/src/main/jniLibs/*
 
@@ -65,7 +65,7 @@ jobs:
         run: |
           apk=$(find app/build/outputs/apk/debug -name "*.apk" | head -n1)
           unzip -l "$apk" > "$RUNNER_TEMP/apk-files.txt"
-          for abi in x86_64 arm64-v8a armeabi-v7a; do
+          for abi in x86_64 x86 arm64-v8a armeabi-v7a; do
             if ! grep -q "lib/$abi/libomniboard\.so" "$RUNNER_TEMP/apk-files.txt"; then
               echo "::error::lib/$abi/libomniboard.so is missing from $apk"
               exit 1
@@ -99,6 +99,8 @@ jobs:
           - { label: android16-api36, api: 36, target: google_apis }
           # 16 KB memory pages (newer phones): the native library must be aligned for them.
           - { label: android15-16k, api: 35, target: google_apis_ps16k }
+          # 32-bit Intel/AMD (x86): the oldest kind of Android CPU still around.
+          - { label: android11-x86, api: 30, target: google_apis, arch: x86 }
     steps:
       - uses: actions/checkout@v6
 
@@ -118,7 +120,7 @@ jobs:
       - name: Check the system image exists
         id: image
         env:
-          IMAGE: system-images;android-${{ matrix.api }};${{ matrix.target }};x86_64
+          IMAGE: system-images;android-${{ matrix.api }};${{ matrix.target }};${{ matrix.arch || 'x86_64' }}
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if "$sdkmanager" --list --channel=0 > "$RUNNER_TEMP/sdk-list.txt" 2>/dev/null; then
@@ -147,7 +149,7 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
-          arch: x86_64
+          arch: ${{ matrix.arch || 'x86_64' }}
           profile: pixel_6
           cores: 4
           ram-size: 4096M
