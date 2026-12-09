@@ -1,0 +1,11 @@
+[package]
+name = "omniboard-core"
+description = "OmniBoard's keyboard logic: layouts, keys, shift, trackpad, emoji. No Android code, so it is tested on any computer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
