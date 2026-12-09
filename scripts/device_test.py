@@ -348,7 +348,19 @@ check("enter in a search field searches", bool(acted))
 
 # ---------------------------------------------------------------- landscape
 
-sh("settings put system user_rotation 1")
+def rotation():
+    out = sh("dumpsys window displays")
+    m = re.search(r"mCurrentRotation=(?:ROTATION_)?(\d+)", out) or re.search(r"mRotation=(\d+)", out)
+    return m.group(1) if m else "?"
+
+
+# Turn the screen sideways and make sure it really happened.
+for _ in range(5):
+    sh("settings put system accelerometer_rotation 0")
+    sh("settings put system user_rotation 1")
+    if wait(lambda: rotation() in ("1", "90"), 8.0):
+        break
+note(f"screen rotation {rotation()}")
 time.sleep(3.0)
 page, keys = focus("main")
 # The keyboard can get the new screen size a while after the app does.
