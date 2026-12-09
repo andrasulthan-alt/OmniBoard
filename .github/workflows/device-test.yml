@@ -100,7 +100,7 @@ jobs:
           # 16 KB memory pages (newer phones): the native library must be aligned for them.
           - { label: android15-16k, api: 35, target: google_apis_ps16k }
           # 32-bit Intel/AMD (x86): the oldest kind of Android CPU still around.
-          - { label: android11-x86, api: 30, target: google_apis, arch: x86 }
+          - { label: android9-x86, api: 28, target: google_apis, arch: x86 }
     steps:
       - uses: actions/checkout@v6
 
