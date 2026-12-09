@@ -248,6 +248,10 @@ for _ in range(30):
         break
     time.sleep(2)
 check("keyboard selected", current == IME, current)
+# Emulators can report a physical keyboard; Android then hides on-screen keyboards.
+sh("settings put secure show_ime_with_hard_keyboard 1")
+note("hardware keyboard: " + " ".join(l.strip() for l in sh("dumpsys input_method").splitlines()
+                                       if "HardKeyboard" in l or "hardKeyboard" in l)[:200])
 sh("settings put system accelerometer_rotation 0")
 sh("settings put system user_rotation 0")
 adb("logcat", "-G", "16M")
