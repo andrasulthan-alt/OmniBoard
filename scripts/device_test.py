@@ -55,6 +55,7 @@ def note(text):
         line = line.strip()
         if line:
             results.append("INFO " + line[:220])
+            print("INFO " + line[:220], flush=True)
     with open(os.path.join(OUT, "results.txt"), "w") as f:
         f.write("\n".join(results) + "\n")
 
@@ -236,8 +237,20 @@ def metrics_line():
 
 api = sh("getprop ro.build.version.sdk")
 print(f"Android API {api}", flush=True)
-r = adb("install", "-r", APK, timeout=300)
-check("install", r.returncode == 0, (r.stdout + r.stderr).strip()[-200:])
+# Slow emulators answer adb before Android has fully started: wait for that first.
+for _ in range(90):
+    if sh("getprop sys.boot_completed") == "1" and sh("pm path android").startswith("package:"):
+        break
+    time.sleep(2)
+time.sleep(5)
+out = ""
+for _ in range(4):
+    r = adb("install", "-r", APK, timeout=300)
+    out = (r.stdout + r.stderr).strip()[-200:]
+    if sh(f"pm path {PKG}").startswith("package:"):
+        break
+    time.sleep(10)
+check("install", sh(f"pm path {PKG}").startswith("package:"), out)
 # Newer Android versions register a freshly installed keyboard a moment later.
 current = ""
 for _ in range(30):
