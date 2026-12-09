@@ -125,8 +125,16 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * Space to keep free under the keys. On Android 13 and newer the system can
+     * draw its own "hide keyboard" and "switch keyboard" buttons there, and their
+     * touch area (tappable element) can be taller than the gesture line.
+     */
     private fun navBar(insets: WindowInsets): Int = if (Build.VERSION.SDK_INT >= 30) {
-        insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val tap = insets.getInsets(WindowInsets.Type.tappableElement()).bottom
+        if (debug) Log.i("OBTEST", "insets nav $nav tappable $tap")
+        maxOf(nav, tap)
     } else {
         @Suppress("DEPRECATION")
         insets.systemWindowInsetBottom
