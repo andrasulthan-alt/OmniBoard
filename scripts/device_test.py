@@ -151,7 +151,7 @@ def wait(cond, timeout=15.0):
 def wait_block(before, timeout=15.0):
     """Waits for a new set of key positions after `before` sets were logged."""
     wait(lambda: blocks_done() > before, timeout)
-    time.sleep(0.3)
+    time.sleep(1.0)
     return last_block()
 
 
@@ -159,7 +159,11 @@ def tap(x, y):
     sh(f"input tap {x} {y}")
 
 
-def tap_keys(names, keys):
+def tap_keys(names, keys=None):
+    # Always the newest positions: the keyboard can move a little after it
+    # appears (for example when the navigation bar space arrives late).
+    latest = last_block()[1]
+    keys = latest or keys or {}
     cmds = []
     for n in names:
         if n not in keys:
@@ -189,7 +193,7 @@ def focus(tag, tries=3):
         tap(*pos)
         # The very first start of the keyboard can take a while.
         if wait(lambda: blocks_done() > before, 12.0):
-            time.sleep(0.3)
+            time.sleep(1.0)
             return last_block()
     return last_block()
 
