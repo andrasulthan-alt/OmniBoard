@@ -96,7 +96,24 @@ class KeyboardView(context: Context) : View(context) {
     private var labelAlpha = 1f
     private var fadeAnim: ValueAnimator? = null
 
+    // Debug builds: log the keys again whenever the keyboard moves on screen.
+    private val loggedAt = IntArray(2)
+    private val probe = IntArray(2)
+    private val relog = Runnable { logKeys() }
+
     init {
+        if (debug) {
+            viewTreeObserver.addOnPreDrawListener {
+                getLocationOnScreen(probe)
+                if (keys.isNotEmpty() && (probe[0] != loggedAt[0] || probe[1] != loggedAt[1])) {
+                    loggedAt[0] = probe[0]
+                    loggedAt[1] = probe[1]
+                    removeCallbacks(relog)
+                    postDelayed(relog, 400)
+                }
+                true
+            }
+        }
         // Keep keys above the gesture / navigation bar.
         setOnApplyWindowInsetsListener { _, insets ->
             val bottom = if (Build.VERSION.SDK_INT >= 30) {
