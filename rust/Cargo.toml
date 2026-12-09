@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core", "android"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+rust-version = "1.80"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# Unwind so a bug in the core comes back to Kotlin as an error instead of
+# killing the keyboard (see android/src/lib.rs).
+panic = "unwind"
+strip = true
