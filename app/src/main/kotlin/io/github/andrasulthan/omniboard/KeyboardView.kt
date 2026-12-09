@@ -3,132 +3,71 @@ package io.github.andrasulthan.omniboard
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.util.Log
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
-import kotlin.math.abs
+import org.json.JSONObject
 
-object Codes {
-    const val TEXT = 0
-    const val SHIFT = -1
-    const val DELETE = -2
-    const val ENTER = -3
-    const val SPACE = -4
-    const val SYMBOLS = -5
-    const val LETTERS = -6
-    const val EMOJI = -7
-    const val MORE_SYMBOLS = -8
-}
-
-enum class Shift { OFF, ONCE, LOCKED }
-
-enum class EnterIcon { RETURN, SEARCH, GO, SEND, NEXT, PREVIOUS, DONE }
-
+/** One key as the Rust core describes it. */
 class Key(
+    val kind: String,
     val label: String,
-    val code: Int,
-    val text: String = label,
-    val weight: Float = 1f,
-    val longPress: String? = null,
-    val repeatable: Boolean = false,
-) {
-    val rect = RectF()
-}
+    val hint: String?,
+    val style: String,
+    val pill: Boolean,
+    val rect: RectF,
+)
 
-object Layouts {
-    /** One key per character. A space in [longs] means "no long-press" for that key. */
-    private fun row(chars: String, longs: String?): List<Key> =
-        chars.mapIndexed { i, c ->
-            val alt = longs?.getOrNull(i)?.takeIf { it != ' ' }?.toString()
-            Key(c.toString(), Codes.TEXT, c.toString(), 1f, alt)
-        }
-
-    private fun delete() = Key("del", Codes.DELETE, weight = 1.5f, repeatable = true)
-
-    private fun bottom(label: String, code: Int): List<Key> = listOf(
-        Key(label, code, weight = 1.5f),
-        Key("emoji", Codes.EMOJI),
-        Key(",", Codes.TEXT),
-        Key("space", Codes.SPACE, text = " ", weight = 4f),
-        Key(".", Codes.TEXT, longPress = "?"),
-        Key("enter", Codes.ENTER, weight = 1.5f),
-    )
-
-    fun letters(): List<List<Key>> = listOf(
-        row("qwertyuiop", "1234567890"),
-        row("asdfghjkl", "@#\$%&-+()"),
-        listOf(Key("shift", Codes.SHIFT, weight = 1.5f)) +
-            row("zxcvbnm", "*\"':;!?") + delete(),
-        bottom("?123", Codes.SYMBOLS),
-    )
-
-    /** First symbols page. Hold + for =, hold - for _. */
-    fun symbols(): List<List<Key>> = listOf(
-        row("1234567890", null),
-        row("@#\$%&-+()/", "     _=   "),
-        listOf(Key("=\\<", Codes.MORE_SYMBOLS, weight = 1.5f)) +
-            row("*\"':;!?", null) + delete(),
-        bottom("abc", Codes.LETTERS),
-    )
-
-    /** Second symbols page: = and the less common symbols. */
-    fun moreSymbols(): List<List<Key>> = listOf(
-        row("~`|•√π÷×{}", null),
-        row("£€¥^°=_[]\\", null),
-        listOf(Key("?123", Codes.SYMBOLS, weight = 1.5f)) +
-            row("<>©®™✓§", null) + delete(),
-        bottom("abc", Codes.LETTERS),
-    )
-}
-
+/**
+ * Draws the keyboard the Rust core describes and passes touches back to it.
+ * It decides nothing itself: which key was hit, long-press, repeat and the
+ * space-bar trackpad all happen in rust/core/src/keyboard.rs.
+ */
 class KeyboardView(context: Context) : View(context) {
 
     interface Listener {
-        fun onKey(key: Key)
-        fun onLongPress(key: Key): Boolean
-        /** Old trackpad callback, kept so older code still compiles. */
-        fun onCursorStep(keyCode: Int) {}
-        /** Space-bar trackpad started. */
-        fun onTrackpadStart() {}
-        /** Steps moved since the trackpad started (x = letters, y = lines). */
-        fun onTrackpadMove(stepsX: Int, stepsY: Int) {}
-        /** Space-bar trackpad finished. */
-        fun onTrackpadEnd() {}
+        /** The view got a (new) width: lay the keys out for it. */
+        fun onMetrics(width: Int, landscape: Boolean, bottomInset: Int)
+        fun onTouch(action: String, id: Int, x: Float, y: Float, t: Long)
     }
 
     var listener: Listener? = null
-    var hapticsEnabled = true
 
-    var shift = Shift.OFF
-        set(value) { field = value; invalidate() }
-
-    var incognito = false
-        set(value) { field = value; invalidate() }
-
-    var isSymbols = false
+    /** Height of the navigation bar or gesture line under the keys. */
+    var bottomInset = 0
         private set
 
     private val dm = resources.displayMetrics
     private fun dp(v: Float) = v * dm.density
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, dm)
 
-    private val rowHeight = dp(54f)
-    private val gap = dp(5f)
     private val radius = dp(12f)
+    private val debug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    private var rows: List<List<Key>> = Layouts.letters()
-    private var enterIcon = EnterIcon.RETURN
+    // The frame from the Rust core.
+    private var keys: List<Key> = emptyList()
+    private var frameHeight = 0
+    private var page = "letters"
+    private var shift = "off"
+    private var incognito = false
+    private var trackpad = false
+    private var pressed = -1
+    private var enterIcon = "return"
+
     private var palette = Palette.DARK
+    private var lastMetrics: Triple<Int, Boolean, Int>? = null
+    private var measuring = false
 
     private val dotFont = DotFont.get(context)
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -151,47 +90,9 @@ class KeyboardView(context: Context) : View(context) {
     private val path = Path()
     private val arcRect = RectF()
 
-    private val timer = Handler(Looper.getMainLooper())
-    private var downKey: Key? = null
-    private var activeId = -1
-    private var longPressFired = false
-
-    // Finger positions, used by the space-bar trackpad.
-    private var downX = 0f
-    private var lastX = 0f
-    private var lastY = 0f
-
-    // Space-bar trackpad state.
-    private var trackpad = false
-    private var trackStartX = 0f
-    private var trackStartY = 0f
-    private var lastStepsX = 0
-    private var lastStepsY = 0
-
     // Labels fade out while the trackpad is active and fade back in afterwards.
     private var labelAlpha = 1f
     private var fadeAnim: ValueAnimator? = null
-
-    private val repeatRunnable = object : Runnable {
-        override fun run() {
-            val k = downKey ?: return
-            listener?.onKey(k)
-            timer.postDelayed(this, 50)
-        }
-    }
-
-    private val longPressRunnable = Runnable {
-        val k = downKey ?: return@Runnable
-        if (k.code == Codes.SPACE) {
-            enterTrackpad(lastX, lastY)
-            return@Runnable
-        }
-        if (listener?.onLongPress(k) == true) {
-            longPressFired = true
-            if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            invalidate()
-        }
-    }
 
     init {
         // Keep keys above the gesture / navigation bar.
@@ -202,64 +103,109 @@ class KeyboardView(context: Context) : View(context) {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetBottom
             }
-            if (paddingBottom != bottom) {
-                setPadding(0, 0, 0, bottom)
+            if (bottomInset != bottom) {
+                bottomInset = bottom
                 requestLayout()
             }
             insets
         }
     }
 
-    fun showLetters() { rows = Layouts.letters(); isSymbols = false; layoutKeys(); invalidate() }
-    fun showSymbols() { rows = Layouts.symbols(); isSymbols = true; layoutKeys(); invalidate() }
-    fun showMoreSymbols() { rows = Layouts.moreSymbols(); isSymbols = true; layoutKeys(); invalidate() }
-    fun setEnterIcon(icon: EnterIcon) { enterIcon = icon; invalidate() }
-    fun setDark(dark: Boolean) { palette = if (dark) Palette.DARK else Palette.LIGHT; invalidate() }
+    fun setDark(dark: Boolean) {
+        palette = if (dark) Palette.DARK else Palette.LIGHT
+        invalidate()
+    }
+
+    /** Ask for a fresh layout next time (new keyboard session). */
+    fun forgetMetrics() {
+        lastMetrics = null
+        requestLayout()
+    }
+
+    fun setFrame(f: JSONObject, layoutChanged: Boolean) {
+        val arr = f.optJSONArray("keys") ?: return
+        val list = ArrayList<Key>(arr.length())
+        for (i in 0 until arr.length()) {
+            val k = arr.optJSONObject(i) ?: continue
+            val x = k.optDouble("x").toFloat()
+            val y = k.optDouble("y").toFloat()
+            list.add(
+                Key(
+                    kind = k.optString("kind"),
+                    label = k.optString("label"),
+                    hint = if (k.isNull("hint")) null else k.optString("hint"),
+                    style = k.optString("style"),
+                    pill = k.optBoolean("pill"),
+                    rect = RectF(
+                        x, y,
+                        x + k.optDouble("w").toFloat(),
+                        y + k.optDouble("h").toFloat(),
+                    ),
+                ),
+            )
+        }
+        keys = list
+        page = f.optString("page", page)
+        shift = f.optString("shift", "off")
+        incognito = f.optBoolean("incognito")
+        trackpad = f.optBoolean("trackpad")
+        pressed = if (f.isNull("pressed")) -1 else f.optInt("pressed", -1)
+        enterIcon = f.optString("enter", "return")
+        val h = f.optDouble("height", 0.0).toInt()
+        if (h != frameHeight) {
+            frameHeight = h
+            if (!measuring) requestLayout()
+        }
+        invalidate()
+        if (debug && layoutChanged) postDelayed({ logKeys() }, 500)
+    }
+
+    fun setTrackpad(on: Boolean) = fadeLabels(if (on) 0f else 1f)
+
+    fun haptic(kind: String) {
+        when (kind) {
+            "tap" -> performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            "long" -> performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
 
     fun reset() {
-        timer.removeCallbacksAndMessages(null)
         fadeAnim?.cancel()
         labelAlpha = 1f
-        downKey = null
-        activeId = -1
-        trackpad = false
         invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = (rows.size * rowHeight + gap).toInt() + paddingBottom
-        setMeasuredDimension(w, h)
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        layoutKeys()
-    }
-
-    private fun layoutKeys() {
-        if (width == 0) return
-        val unit = width / 10f
-        rows.forEachIndexed { r, row ->
-            val total = row.fold(0f) { acc, k -> acc + k.weight }
-            var x = (width - total * unit) / 2f
-            val top = gap / 2f + r * rowHeight
-            for (k in row) {
-                val w = k.weight * unit
-                k.rect.set(x + gap / 2f, top + gap / 2f, x + w - gap / 2f, top + rowHeight - gap / 2f)
-                x += w
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val m = Triple(w, landscape, bottomInset)
+        if (w > 0 && m != lastMetrics) {
+            lastMetrics = m
+            measuring = true
+            try {
+                listener?.onMetrics(w, landscape, bottomInset)
+            } finally {
+                measuring = false
             }
         }
+        val h = if (frameHeight > 0) frameHeight else (dp(54f) * 4 + dp(5f)).toInt() + bottomInset
+        setMeasuredDimension(w, h)
     }
 
     // ---------- drawing ----------
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(palette.background)
-        for (row in rows) for (k in row) {
-            val pill = k.code == Codes.SPACE || k.code == Codes.ENTER
-            val r = if (pill) k.rect.height() / 2f else radius
-            val isDown = k === downKey && !trackpad
+        if (keys.isEmpty()) {
+            // The Rust core did not load: say so instead of showing an empty box.
+            textPaint.color = palette.hint
+            textPaint.textSize = sp(14f)
+            canvas.drawText("omniboard core missing", width / 2f, height / 2f, textPaint)
+            return
+        }
+        keys.forEachIndexed { i, k ->
+            val r = if (k.pill) k.rect.height() / 2f else radius
+            val isDown = i == pressed && !trackpad
 
             canvas.save()
             if (isDown) canvas.scale(0.94f, 0.94f, k.rect.centerX(), k.rect.centerY())
@@ -267,9 +213,9 @@ class KeyboardView(context: Context) : View(context) {
             // Keys stay visible as shapes; in trackpad mode they all turn the same grey.
             keyPaint.color = when {
                 trackpad -> palette.key
-                k.code == Codes.ENTER -> palette.accent
+                k.style == "accent" -> palette.accent
                 isDown -> palette.pressedKey
-                k.code == Codes.TEXT || k.code == Codes.SPACE -> palette.key
+                k.style == "key" -> palette.key
                 else -> palette.special
             }
             canvas.drawRoundRect(k.rect, r, r, keyPaint)
@@ -278,15 +224,15 @@ class KeyboardView(context: Context) : View(context) {
                 val fading = labelAlpha < 0.99f
                 if (fading) canvas.saveLayerAlpha(k.rect, (labelAlpha * 255).toInt())
 
-                when (k.code) {
-                    Codes.SHIFT -> drawShift(canvas, k)
-                    Codes.DELETE -> drawBackspace(canvas, k)
-                    Codes.ENTER -> drawEnter(canvas, k)
-                    Codes.SPACE -> drawSpace(canvas, k)
-                    Codes.EMOJI -> drawEmojiKey(canvas, k)
+                when (k.kind) {
+                    "shift" -> drawShift(canvas, k)
+                    "delete" -> drawBackspace(canvas, k)
+                    "enter" -> drawEnter(canvas, k)
+                    "space" -> drawSpace(canvas, k)
+                    "emoji" -> drawEmojiKey(canvas, k)
                     else -> drawLabel(canvas, k)
                 }
-                k.longPress?.let {
+                k.hint?.let {
                     hintPaint.color = palette.hint
                     canvas.drawText(it, k.rect.right - dp(6f), k.rect.top + dp(13f), hintPaint)
                 }
@@ -298,11 +244,10 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawLabel(canvas: Canvas, k: Key) {
-        val label = if (k.code == Codes.TEXT && shift != Shift.OFF) k.label.uppercase() else k.label
         textPaint.color = palette.text
-        textPaint.textSize = if (label.length > 1) sp(14f) else sp(22f)
+        textPaint.textSize = if (k.label.length > 1) sp(14f) else sp(22f)
         val y = k.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(label, k.rect.centerX(), y, textPaint)
+        canvas.drawText(k.label, k.rect.centerX(), y, textPaint)
     }
 
     private fun iconSize(k: Key) = k.rect.height() * 0.42f
@@ -321,10 +266,10 @@ class KeyboardView(context: Context) : View(context) {
         path.lineTo(cx - s / 2f, cy)
         path.close()
         iconPaint.color = palette.text
-        iconPaint.style = if (shift == Shift.OFF) Paint.Style.STROKE else Paint.Style.FILL_AND_STROKE
+        iconPaint.style = if (shift == "off") Paint.Style.STROKE else Paint.Style.FILL_AND_STROKE
         canvas.drawPath(path, iconPaint)
         iconPaint.style = Paint.Style.STROKE
-        if (shift == Shift.LOCKED) {
+        if (shift == "locked") {
             dotPaint.color = palette.accent
             dotPaint.style = Paint.Style.FILL
             canvas.drawCircle(cx, cy + s / 2f + dp(6f), dp(2.5f), dotPaint)
@@ -371,31 +316,31 @@ class KeyboardView(context: Context) : View(context) {
         iconPaint.color = Color.WHITE
         path.reset()
         when (enterIcon) {
-            EnterIcon.SEARCH -> {
+            "search" -> {
                 canvas.drawCircle(cx - s * 0.1f, cy - s * 0.1f, s * 0.3f, iconPaint)
                 path.moveTo(cx + s * 0.12f, cy + s * 0.12f)
                 path.lineTo(cx + s * 0.42f, cy + s * 0.42f)
             }
-            EnterIcon.GO, EnterIcon.SEND, EnterIcon.NEXT -> {
+            "go", "send", "next" -> {
                 path.moveTo(cx - s * 0.45f, cy)
                 path.lineTo(cx + s * 0.45f, cy)
                 path.moveTo(cx + s * 0.15f, cy - s * 0.3f)
                 path.lineTo(cx + s * 0.45f, cy)
                 path.lineTo(cx + s * 0.15f, cy + s * 0.3f)
             }
-            EnterIcon.PREVIOUS -> {
+            "previous" -> {
                 path.moveTo(cx + s * 0.45f, cy)
                 path.lineTo(cx - s * 0.45f, cy)
                 path.moveTo(cx - s * 0.15f, cy - s * 0.3f)
                 path.lineTo(cx - s * 0.45f, cy)
                 path.lineTo(cx - s * 0.15f, cy + s * 0.3f)
             }
-            EnterIcon.DONE -> {
+            "done" -> {
                 path.moveTo(cx - s * 0.4f, cy)
                 path.lineTo(cx - s * 0.1f, cy + s * 0.3f)
                 path.lineTo(cx + s * 0.45f, cy - s * 0.3f)
             }
-            EnterIcon.RETURN -> {
+            else -> {
                 path.moveTo(cx + s * 0.45f, cy - s * 0.4f)
                 path.lineTo(cx + s * 0.45f, cy + s * 0.1f)
                 path.lineTo(cx - s * 0.45f, cy + s * 0.1f)
@@ -418,6 +363,7 @@ class KeyboardView(context: Context) : View(context) {
         val startX = k.rect.centerX() - total / 2f
         val cy = k.rect.centerY()
 
+        // Red dot: filled normally, hollow in password fields (nothing is remembered there).
         dotPaint.color = palette.accent
         dotPaint.style = if (incognito) Paint.Style.STROKE else Paint.Style.FILL
         dotPaint.strokeWidth = dp(1.5f)
@@ -426,8 +372,6 @@ class KeyboardView(context: Context) : View(context) {
         val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(label, startX + 2 * r + between + textW / 2f, y, textPaint)
     }
-
-    // ---------- space-bar trackpad ----------
 
     private fun fadeLabels(to: Float) {
         fadeAnim?.cancel()
@@ -441,137 +385,37 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
-    private fun enterTrackpad(x: Float, y: Float) {
-        timer.removeCallbacks(longPressRunnable)
-        trackpad = true
-        longPressFired = true
-        trackStartX = x
-        trackStartY = y
-        lastStepsX = 0
-        lastStepsY = 0
-        // One haptic when the trackpad starts, none while moving (smoother, like iPhone).
-        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        listener?.onTrackpadStart()
-        fadeLabels(0f)
-        invalidate()
-    }
-
-    private fun exitTrackpad() {
-        trackpad = false
-        listener?.onTrackpadEnd()
-        fadeLabels(1f)
-        invalidate()
-    }
-
-    private fun moveTrackpad(x: Float, y: Float) {
-        // Position-based: the cursor follows the finger, so moving back is exact.
-        val stepsX = ((x - trackStartX) / dp(8f)).toInt()
-        val stepsY = ((y - trackStartY) / dp(26f)).toInt()
-        if (stepsX != lastStepsX || stepsY != lastStepsY) {
-            lastStepsX = stepsX
-            lastStepsY = stepsY
-            listener?.onTrackpadMove(stepsX, stepsY)
+    /** Debug builds only: where each key is on screen, for the automatic device test. */
+    private fun logKeys() {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        Log.i("OBTEST", "page $page ${keys.size}")
+        for (k in keys) {
+            val name = if (k.kind == "text") "text:${k.label.lowercase()}" else k.kind
+            Log.i(
+                "OBTEST",
+                "key $name ${(loc[0] + k.rect.centerX()).toInt()} ${(loc[1] + k.rect.centerY()).toInt()}",
+            )
         }
+        Log.i("OBTEST", "keys done")
     }
 
     // ---------- touch ----------
 
-    private fun findKey(x: Float, y: Float): Key? {
-        var best: Key? = null
-        var bestD = Float.MAX_VALUE
-        for (row in rows) for (k in row) {
-            val dx = when {
-                x < k.rect.left -> k.rect.left - x
-                x > k.rect.right -> x - k.rect.right
-                else -> 0f
-            }
-            val dy = when {
-                y < k.rect.top -> k.rect.top - y
-                y > k.rect.bottom -> y - k.rect.bottom
-                else -> 0f
-            }
-            val d = dx * dx + dy * dy
-            if (d < bestD) { bestD = d; best = k }
-        }
-        return best
-    }
-
-    private fun press(id: Int, x: Float, y: Float) {
-        val k = findKey(x, y) ?: return
-        downKey = k
-        activeId = id
-        longPressFired = false
-        downX = x
-        lastX = x
-        lastY = y
-        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (k.repeatable) {
-            listener?.onKey(k)
-            timer.postDelayed(repeatRunnable, 400)
-        } else {
-            // The space bar starts the trackpad a bit faster than other long-presses.
-            timer.postDelayed(longPressRunnable, if (k.code == Codes.SPACE) 250L else 350L)
-        }
-        invalidate()
-    }
-
-    private fun slide(x: Float, y: Float) {
-        lastX = x
-        lastY = y
-        if (trackpad) {
-            moveTrackpad(x, y)
-            return
-        }
-        val current = downKey ?: return
-        // Swipe sideways on the space bar: start the trackpad right away.
-        if (current.code == Codes.SPACE && !longPressFired && abs(x - downX) > dp(12f)) {
-            enterTrackpad(x, y)
-            return
-        }
-        if (current.repeatable || longPressFired) return
-        val k = findKey(x, y)
-        if (k !== current) {
-            timer.removeCallbacks(longPressRunnable)
-            downKey = k
-            if (k != null) timer.postDelayed(longPressRunnable, 350)
-            invalidate()
-        }
-    }
-
-    private fun release(commit: Boolean) {
-        timer.removeCallbacks(repeatRunnable)
-        timer.removeCallbacks(longPressRunnable)
-        if (trackpad) {
-            downKey = null
-            activeId = -1
-            exitTrackpad()
-            return
-        }
-        val k = downKey
-        if (commit && k != null && !k.repeatable && !longPressFired) listener?.onKey(k)
-        downKey = null
-        activeId = -1
-        invalidate()
+    private fun send(action: String, e: MotionEvent, i: Int) {
+        listener?.onTouch(action, e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> press(e.getPointerId(0), e.x, e.y)
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                release(true)
-                val i = e.actionIndex
-                press(e.getPointerId(i), e.getX(i), e.getY(i))
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val i = e.findPointerIndex(activeId)
-                if (i >= 0) slide(e.getX(i), e.getY(i))
-            }
-            MotionEvent.ACTION_POINTER_UP -> {
-                if (e.getPointerId(e.actionIndex) == activeId) release(true)
-            }
-            MotionEvent.ACTION_UP -> release(true)
-            MotionEvent.ACTION_CANCEL -> release(false)
+            MotionEvent.ACTION_DOWN -> send("down", e, 0)
+            MotionEvent.ACTION_POINTER_DOWN -> send("pointer_down", e, e.actionIndex)
+            // The core only follows the finger that is holding a key.
+            MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) send("move", e, i)
+            MotionEvent.ACTION_POINTER_UP -> send("pointer_up", e, e.actionIndex)
+            MotionEvent.ACTION_UP -> send("up", e, e.actionIndex)
+            MotionEvent.ACTION_CANCEL -> send("cancel", e, 0)
         }
         return true
     }

@@ -24,9 +24,6 @@ class Prefs(context: Context) {
         get() = (sp.getString("recent_emojis", "") ?: "").split("\n").filter { it.isNotEmpty() }
         set(value) = sp.edit().putString("recent_emojis", value.joinToString("\n")).apply()
 
-    fun addRecentEmoji(emoji: String) {
-        recentEmojis = (listOf(emoji) + recentEmojis.filter { it != emoji }).take(32)
-    }
 
     fun isDark(context: Context): Boolean = when (theme) {
         "dark" -> true

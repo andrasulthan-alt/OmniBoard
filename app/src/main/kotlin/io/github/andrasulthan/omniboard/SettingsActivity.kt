@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -56,6 +57,10 @@ class SettingsActivity : Activity() {
         }, lp(10))
         root.addView(EditText(this).apply {
             hint = getString(R.string.test_hint)
+            // Like a messaging app: capitals after a full stop, several lines.
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
             setTextColor(palette.text)
             setHintTextColor(palette.hint)
             background = pillBg(palette.key)
@@ -104,6 +109,15 @@ class SettingsActivity : Activity() {
         // ---- privacy ----
         root.addView(section(getString(R.string.section_privacy)), lp(32))
         root.addView(text(getString(R.string.privacy_details), 14f, palette.hint), lp(10))
+
+        // ---- version ----
+        val app = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        val core = Native.coreVersion() ?: getString(R.string.core_missing)
+        root.addView(text("omniboard $app · rust core $core", 12f, palette.hint, dotFont), lp(32))
 
         // ---- last crash (only if there is one) ----
         CrashLog.read(this)?.let { crash ->

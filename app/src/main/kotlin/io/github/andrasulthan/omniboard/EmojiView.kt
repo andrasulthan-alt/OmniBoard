@@ -197,7 +197,7 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
 
     private fun select(index: Int) {
         items = if (index == 0) recent else EmojiData.supported(index - 1)
-        label.text = if (index == 0) "recent" else EmojiData.categories[index - 1].name
+        label.text = if (index == 0) "recent" else EmojiData.categories.getOrNull(index - 1)?.name ?: ""
         tabTexts.forEachIndexed { i, tv ->
             val on = i == index
             tv.alpha = if (on) 1f else 0.55f
