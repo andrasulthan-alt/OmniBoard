@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Point
 import android.graphics.RectF
 import android.os.Build
 import android.util.Log
@@ -17,6 +18,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import org.json.JSONObject
 
 /** One key as the Rust core describes it. */
@@ -177,7 +179,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val landscape = isLandscape()
         val m = Triple(w, landscape, bottomInset)
         if (w > 0 && m != lastMetrics) {
             lastMetrics = m
@@ -190,6 +192,23 @@ class KeyboardView(context: Context) : View(context) {
         }
         val h = if (frameHeight > 0) frameHeight else (dp(54f) * 4 + dp(5f)).toInt() + bottomInset
         setMeasuredDimension(w, h)
+    }
+
+    /**
+     * The keyboard's configuration can lag behind a rotation on older Android
+     * versions, so the real screen size decides too.
+     */
+    private fun isLandscape(): Boolean {
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return true
+        return try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val size = Point()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealSize(size)
+            size.x > size.y
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // ---------- drawing ----------
@@ -390,6 +409,7 @@ class KeyboardView(context: Context) : View(context) {
         val loc = IntArray(2)
         getLocationOnScreen(loc)
         Log.i("OBTEST", "page $page ${keys.size}")
+        Log.i("OBTEST", "metrics $lastMetrics height $frameHeight")
         for (k in keys) {
             val name = if (k.kind == "text") "text:${k.label.lowercase()}" else k.kind
             Log.i(
