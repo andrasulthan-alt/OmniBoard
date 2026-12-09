@@ -148,11 +148,23 @@ def wait(cond, timeout=15.0):
     return cond()
 
 
+def settle(limit=10.0):
+    """Waits until the keyboard stops moving (no new key positions for a while)."""
+    end = time.time() + limit
+    n = blocks_done()
+    while time.time() < end:
+        time.sleep(1.5)
+        m = blocks_done()
+        if m == n:
+            break
+        n = m
+    return last_block()
+
+
 def wait_block(before, timeout=15.0):
     """Waits for a new set of key positions after `before` sets were logged."""
     wait(lambda: blocks_done() > before, timeout)
-    time.sleep(1.0)
-    return last_block()
+    return settle()
 
 
 def tap(x, y):
@@ -193,8 +205,7 @@ def focus(tag, tries=3):
         tap(*pos)
         # The very first start of the keyboard can take a while.
         if wait(lambda: blocks_done() > before, 12.0):
-            time.sleep(1.0)
-            return last_block()
+            return settle()
     return last_block()
 
 
