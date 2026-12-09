@@ -29,4 +29,5 @@
 
     <string name="last_crash">Crash terakhir (hanya tersimpan di HP ini):</string>
     <string name="clear">Hapus</string>
+    <string name="core_missing">tidak ada</string>
 </resources>
