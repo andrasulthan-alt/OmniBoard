@@ -109,16 +109,16 @@ scripts/        the device test
 Every push to `main`:
 
 - checks and tests the Rust core (`cargo fmt`, `clippy`, `test`)
-- builds it for arm64-v8a, armeabi-v7a and x86_64, aligned for phones with 16 KB memory pages
+- builds it for all four Android CPU types (arm64-v8a, armeabi-v7a, x86_64 and x86), so one APK runs on every phone and tablet with Android 8 or newer, aligned for phones with 16 KB memory pages
 - builds the release APK; publishing a release attaches the signed APK to it
-- runs the device test: emulators with Android 9, 10, 11, 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji, password, number and search fields, landscape, and that nothing crashed
+- runs the device test: emulators with Android 9, 10, 11 (also on a 32-bit x86 CPU), 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji, password, number and search fields, landscape, and that nothing crashed
 
 To build it yourself you need Rust with the Android targets, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), the Android NDK and Gradle:
 
 ```
 cd rust
 cargo test
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o ../app/src/main/jniLibs build --release -p omniboard-android
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -P 26 -o ../app/src/main/jniLibs build --release -p omniboard-android
 cd ..
 gradle :app:assembleRelease
 ```
