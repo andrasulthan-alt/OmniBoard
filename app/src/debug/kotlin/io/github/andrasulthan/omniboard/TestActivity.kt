@@ -49,7 +49,8 @@ class TestActivity : Activity() {
         })
         e.setOnEditorActionListener { _, id, _ ->
             Log.i(TAG, "action $tag $id")
-            true
+            // IME_NULL is the enter key itself: let the field add the new line.
+            id != EditorInfo.IME_NULL
         }
         root.addView(e, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 160))
         fields[tag] = e
