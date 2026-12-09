@@ -34,9 +34,14 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
 
       - name: Install cargo-ndk
+        id: ndk
+        continue-on-error: true   # a download hiccup here falls back to crates.io below
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
+
+      - name: Install cargo-ndk from crates.io (fallback)
+        run: command -v cargo-ndk || cargo install cargo-ndk --locked
 
       - name: Build the Rust core for Android
         working-directory: rust
