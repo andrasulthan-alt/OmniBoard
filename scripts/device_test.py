@@ -263,6 +263,7 @@ page, keys = focus("main")
 if not check("keyboard shows letters", page == "letters" and "text:q" in keys,
              f"page={page} keys={len(keys)}"):
     diagnose("keyboard did not show")
+note(" / ".join(m for m in messages() if m.startswith("insets "))[-200:] + " / " + metrics_line())
 portrait_span = (max(y for _, y in keys.values()) - min(y for _, y in keys.values())) if keys else 0
 shot("01-letters")
 
