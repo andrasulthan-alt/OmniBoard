@@ -18,6 +18,53 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # The keyboard's logic lives in Rust (rust/core). It is checked and tested
+      # here, then built for every phone type and put into the APK.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          components: clippy, rustfmt
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Check and test the Rust core
+        working-directory: rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build the Rust core for Android 8 and newer
+        working-directory: rust
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 \
+            -o ../app/src/main/jniLibs build --release -p omniboard-android
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "../app/src/main/jniLibs/$abi/libomniboard.so"
+          done
+          ls -la ../app/src/main/jniLibs/*
+
+      # Newer phones use 16 KB memory pages: the library must be aligned for them.
+      - name: Check 16 KB page alignment
+        run: |
+          READELF="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for abi in arm64-v8a x86_64; do
+            so="app/src/main/jniLibs/$abi/libomniboard.so"
+            aligns=$("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+            echo "$abi: $aligns"
+            for a in $aligns; do
+              if [ $((a)) -lt 16384 ]; then
+                echo "::error::$so has a LOAD segment aligned to $a (needs 16384)"
+                exit 1
+              fi
+            done
+          done
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -64,6 +111,17 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Check the Rust core is inside the APK
+        run: |
+          unzip -l app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-files.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            if ! grep -q "lib/$abi/libomniboard\.so" "$RUNNER_TEMP/apk-files.txt"; then
+              echo "::error::lib/$abi/libomniboard.so is missing from the APK"
+              exit 1
+            fi
+          done
+          ls -l app/build/outputs/apk/release/app-release.apk
 
       - name: Name the APK
         run: |
