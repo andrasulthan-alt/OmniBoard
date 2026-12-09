@@ -116,18 +116,20 @@ class KeyboardView(context: Context) : View(context) {
         }
         // Keep keys above the gesture / navigation bar.
         setOnApplyWindowInsetsListener { _, insets ->
-            val bottom = if (Build.VERSION.SDK_INT >= 30) {
-                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-            } else {
-                @Suppress("DEPRECATION")
-                insets.systemWindowInsetBottom
-            }
+            val bottom = navBar(insets)
             if (bottomInset != bottom) {
                 bottomInset = bottom
                 requestLayout()
             }
             insets
         }
+    }
+
+    private fun navBar(insets: WindowInsets): Int = if (Build.VERSION.SDK_INT >= 30) {
+        insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+    } else {
+        @Suppress("DEPRECATION")
+        insets.systemWindowInsetBottom
     }
 
     fun setDark(dark: Boolean) {
@@ -196,6 +198,9 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
+        // Use the navigation bar size as soon as the window knows it, so the keys
+        // don't jump up a moment after the keyboard appears.
+        rootWindowInsets?.let { bottomInset = navBar(it) }
         val landscape = isLandscape()
         val m = Triple(w, landscape, bottomInset)
         if (w > 0 && m != lastMetrics) {
