@@ -195,9 +195,27 @@ def letters(s):
     return out
 
 
+def clear_dialogs():
+    """Slow emulators sometimes show "isn't responding" for system apps; close them."""
+    for _ in range(5):
+        cur = "\n".join(l for l in sh("dumpsys window").splitlines() if "mCurrentFocus" in l)
+        m = re.search(r"(?:Not Responding|Application Error|isn't responding)[^:]*: ([\w.]+)", cur)
+        if not m:
+            return
+        other = m.group(1)
+        note(f"closed a dialog: {cur.strip()[:160]}")
+        if other != PKG:
+            sh(f"am force-stop {other}")
+        sh("input keyevent KEYCODE_BACK")
+        time.sleep(2)
+        sh(f"am start -W -n {PKG}/.TestActivity")
+        time.sleep(2)
+
+
 def focus(tag, tries=3):
     """Taps a test field and returns the keyboard that appears for it."""
     for _ in range(tries):
+        clear_dialogs()
         before = blocks_done()
         pos = wait(lambda: fields().get(tag))
         if not pos:
@@ -235,6 +253,7 @@ sh("settings put system user_rotation 0")
 adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 adb("logcat", "-b", "crash", "-c")
+clear_dialogs()
 sh(f"am start -W -n {PKG}/.TestActivity")
 check("test screen opens", bool(wait(lambda: fields().get("search"))))
 
