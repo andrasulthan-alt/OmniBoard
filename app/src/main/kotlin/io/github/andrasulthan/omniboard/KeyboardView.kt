@@ -198,9 +198,6 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        // Use the navigation bar size as soon as the window knows it, so the keys
-        // don't jump up a moment after the keyboard appears.
-        rootWindowInsets?.let { bottomInset = navBar(it) }
         val landscape = isLandscape()
         val m = Triple(w, landscape, bottomInset)
         if (w > 0 && m != lastMetrics) {

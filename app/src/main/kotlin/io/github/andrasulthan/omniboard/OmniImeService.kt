@@ -1,10 +1,12 @@
 package io.github.andrasulthan.omniboard
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +29,8 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
 
     /** Passwords and fields that ask us not to learn: no emoji history there. */
     private var privateField = false
+
+    private val debug by lazy { (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
 
     override fun onCreate() {
         super.onCreate()
@@ -225,6 +229,7 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
         ev.show(if (privateField) emptyList() else prefs.recentEmojis)
         ev.visibility = View.VISIBLE
         kb.visibility = View.INVISIBLE
+        if (debug) Log.i("OBTEST", "emoji shown")
     }
 
     private fun hideEmoji() {
