@@ -299,7 +299,15 @@ shot("02-after-trackpad")
 
 # ---------------------------------------------------------------- emoji
 
-tap_keys(["emoji"], keys)
+def emoji_shown():
+    return sum(1 for m in messages() if m == "emoji shown")
+
+
+for _ in range(3):
+    shown = emoji_shown()
+    tap_keys(["emoji"], keys)
+    if wait(lambda: emoji_shown() > shown, 8.0):
+        break
 time.sleep(1.0)
 shot("03-emoji")
 # Somewhere in the emoji grid (where the a-s-d row of the keyboard was).
@@ -343,10 +351,12 @@ check("enter in a search field searches", bool(acted))
 sh("settings put system user_rotation 1")
 time.sleep(3.0)
 page, keys = focus("main")
-# The keyboard can get the new screen size a moment after the app does.
-if wait(lambda: ", true," in metrics_line(), 10.0):
-    time.sleep(1.0)
-    page, keys = last_block()
+# The keyboard can get the new screen size a while after the app does.
+for _ in range(3):
+    if wait(lambda: ", true," in metrics_line(), 12.0):
+        break
+    page, keys = focus("main", tries=1)
+page, keys = settle()
 shot("04-landscape")
 span = (max(y for _, y in keys.values()) - min(y for _, y in keys.values())) if keys else 0
 check("landscape: keyboard shows", page == "letters" and "text:z" in keys, f"keys={len(keys)}")
