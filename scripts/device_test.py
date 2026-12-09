@@ -49,6 +49,32 @@ def check(name, ok, detail=""):
     return ok
 
 
+def note(text):
+    """Extra facts for the summary (not a check)."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            results.append("INFO " + line[:220])
+    with open(os.path.join(OUT, "results.txt"), "w") as f:
+        f.write("\n".join(results) + "\n")
+
+
+def diagnose(label):
+    """What the system thinks about the keyboard right now."""
+    note(f"--- {label}")
+    ims = sh("dumpsys input_method")
+    keep = re.compile(r"mCurMethodId|mInputShown|mCurFocusedWindowName|mCurId=|mVisibleBound|"
+                      r"mShowRequested|mWindowVisible|mIsInputViewShown|mInputStarted|mDecorViewVisible|"
+                      r"mServedView=|mCurClient")
+    note("\n".join(l for l in ims.splitlines() if keep.search(l))[:1500])
+    note("pid " + sh(f"pidof {PKG}"))
+    note("focus " + "\n".join(l for l in sh("dumpsys window").splitlines()
+                              if "mCurrentFocus" in l or "mInputMethodWindow" in l)[:400])
+    log = adb("logcat", "-d", "-t", "4000").stdout.splitlines()
+    rel = [l for l in log if re.search(r"OmniBoard|omniboard|AndroidRuntime|InputMethodService|ImeTracker", l)]
+    note("\n".join(rel[-25:]))
+
+
 def shot(name):
     with open(os.path.join(OUT, f"{name}.png"), "wb") as f:
         try:
@@ -200,8 +226,9 @@ check("test screen opens", bool(wait(lambda: fields().get("search"))))
 # ---------------------------------------------------------------- typing
 
 page, keys = focus("main")
-check("keyboard shows letters", page == "letters" and "text:q" in keys,
-      f"page={page} keys={len(keys)}")
+if not check("keyboard shows letters", page == "letters" and "text:q" in keys,
+             f"page={page} keys={len(keys)}"):
+    diagnose("keyboard did not show")
 portrait_span = (max(y for _, y in keys.values()) - min(y for _, y in keys.values())) if keys else 0
 shot("01-letters")
 
@@ -301,6 +328,10 @@ check("enter in a search field searches", bool(acted))
 sh("settings put system user_rotation 1")
 time.sleep(3.0)
 page, keys = focus("main")
+# The keyboard can get the new screen size a moment after the app does.
+if wait(lambda: ", true," in metrics_line(), 10.0):
+    time.sleep(1.0)
+    page, keys = last_block()
 shot("04-landscape")
 span = (max(y for _, y in keys.values()) - min(y for _, y in keys.values())) if keys else 0
 check("landscape: keyboard shows", page == "letters" and "text:z" in keys, f"keys={len(keys)}")
