@@ -2,9 +2,11 @@ package io.github.andrasulthan.omniboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -79,6 +81,7 @@ class EmojiStrip(context: Context) : View(context) {
     private var dragging = false
     private var pressed = -1 // flat index of the pressed emoji
     private var sectionInView = -1
+    private val debug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     fun setPalette(p: Palette) {
         palette = p
@@ -266,6 +269,7 @@ class EmojiStrip(context: Context) : View(context) {
                 lastX = e.x
             }
             MotionEvent.ACTION_UP -> {
+                if (debug) Log.i("OBTEST", "strip up dragged=$dragging scroll=${scroll.roundToInt()} max=${(contentWidth() - width).roundToInt()}")
                 if (dragging) {
                     velocity?.computeCurrentVelocity(1000, maxFling.toFloat())
                     val vx = velocity?.xVelocity ?: 0f

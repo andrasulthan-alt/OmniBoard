@@ -1,7 +1,9 @@
 package io.github.andrasulthan.omniboard
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
@@ -88,6 +90,16 @@ class EmojiSearchBar(context: Context, private val listener: Listener) : LinearL
     fun open(recentEmojis: List<String>) {
         recent = recentEmojis.filter { it.isNotBlank() }
         update("", emptyList())
+        if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            postDelayed({ logGeometry() }, 600)
+        }
+    }
+
+    /** Debug builds only: where the result line is on screen, for the device test. */
+    fun logGeometry() {
+        val loc = IntArray(2)
+        results.getLocationOnScreen(loc)
+        Log.i("OBTEST", "searchresults ${loc[0]} ${loc[1]} ${results.width} ${results.height}")
     }
 
     fun update(query: String, found: List<String>) {

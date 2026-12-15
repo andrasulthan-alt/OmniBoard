@@ -189,6 +189,19 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
         buildTabs()
         strip.setSections(sections)
         highlight(0)
+        if (debug) postDelayed({ logGeometry() }, 600)
+    }
+
+    /** Debug builds only: where things are on screen, for the device test. */
+    private fun logGeometry() {
+        val loc = IntArray(2)
+        searchBox.getLocationOnScreen(loc)
+        Log.i("OBTEST", "emojibox ${loc[0] + searchBox.width / 2} ${loc[1] + searchBox.height / 2}")
+        strip.getLocationOnScreen(loc)
+        Log.i("OBTEST", "emojistrip ${loc[0]} ${loc[1]} ${strip.width} ${strip.height}")
+        val last = tabRow.getChildAt(tabRow.childCount - 1) ?: return
+        last.getLocationOnScreen(loc)
+        Log.i("OBTEST", "emojilasttab ${loc[0] + last.width / 2} ${loc[1] + last.height / 2}")
     }
 
     fun reset() {
