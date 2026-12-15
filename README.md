@@ -78,7 +78,7 @@ The privacy section shows what the app can and can't do.
 
 ## Install
 
-- **GitHub**: download the latest APK from [Releases](https://github.com/andrasulthan-alt/OmniBoard/releases/latest)
+- **GitHub**: download the latest APK from [Releases](https://github.com/andrasulthan-alt/OmniBoard/releases/latest). `omniboard-vX.apk` runs on every phone. The smaller `omniboard-vX-arm64-v8a.apk` fits almost every phone from the last ten years; `armeabi-v7a` is for old 32-bit phones, `x86_64` and `x86` for emulators and a few tablets
 - **Obtainium**: [add OmniBoard to Obtainium](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/andrasulthan-alt/OmniBoard), or paste `https://github.com/andrasulthan-alt/OmniBoard` in **Add App**
 - **Komi Store**: search for OmniBoard
 
@@ -110,8 +110,8 @@ scripts/        the device test
 Every push to `main`:
 
 - checks and tests the Rust core (`cargo fmt`, `clippy`, `test`)
-- builds it for all four Android CPU types (arm64-v8a, armeabi-v7a, x86_64 and x86), so one APK runs on every phone and tablet with Android 8 or newer, aligned for phones with 16 KB memory pages
-- builds the release APK; publishing a release attaches the signed APK to it
+- builds it for all four Android CPU types (arm64-v8a, armeabi-v7a, x86_64 and x86), so one APK runs on every phone and tablet with Android 8 or newer, aligned for phones with 16 KB memory pages. Rust's standard library is rebuilt without its backtrace printer, which a phone never uses (`scripts/build_rust.sh`; it falls back to a normal build if that fails)
+- builds the release APKs: one for every phone and one smaller APK per CPU type; publishing a release attaches the signed APKs to it
 - runs the device test: emulators with Android 9 (also on a 32-bit x86 CPU), 10, 11, 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji (sliding, category icons, search), password, number and search fields, landscape, and that nothing crashed
 
 To build it yourself you need Rust with the Android targets, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), the Android NDK and Gradle:
@@ -119,9 +119,9 @@ To build it yourself you need Rust with the Android targets, [cargo-ndk](https:/
 ```
 cd rust
 cargo test
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -P 26 -o ../app/src/main/jniLibs build --release -p omniboard-android
 cd ..
-gradle :app:assembleRelease
+bash scripts/build_rust.sh
+gradle :app:assembleRelease -PsplitApks
 ```
 
 ## Credits
