@@ -9,7 +9,7 @@ on:
     types: [ published ]
 
 permissions:
-  contents: write   # needed only to attach the APK to a Release
+  contents: write   # needed only to attach the APKs to a Release
 
 jobs:
   build:
@@ -43,16 +43,8 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Build the Rust core for every Android phone type (Android 8 and newer)
-        working-directory: rust
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -P 26 \
-            -o ../app/src/main/jniLibs build --release -p omniboard-android
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            test -s "../app/src/main/jniLibs/$abi/libomniboard.so"
-          done
-          ls -la ../app/src/main/jniLibs/*
+      - name: Build the Rust core for every Android phone type
+        run: bash scripts/build_rust.sh
 
       # Newer phones use 16 KB memory pages: the library must be aligned for them.
       - name: Check 16 KB page alignment
@@ -110,34 +102,44 @@ jobs:
             echo "No signing secrets: APK will be signed with the debug key."
           fi
 
-      - name: Build release APK
+      - name: Build release APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:assembleRelease -PsplitApks --no-daemon --stacktrace
 
-      - name: Check the Rust core is inside the APK
+      # One APK for every phone (all four Rust libraries) and one small APK per
+      # phone type (only its own library).
+      - name: Check the Rust core is inside each APK
         run: |
-          unzip -l app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-files.txt"
+          OUT=app/build/outputs/apk/release
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            if ! grep -q "lib/$abi/libomniboard\.so" "$RUNNER_TEMP/apk-files.txt"; then
-              echo "::error::lib/$abi/libomniboard.so is missing from the APK"
-              exit 1
-            fi
+            unzip -l "$OUT/app-universal-release.apk" | grep -q "lib/$abi/libomniboard\.so" ||
+              { echo "::error::lib/$abi/libomniboard.so is missing from the universal APK"; exit 1; }
+            libs=$(unzip -l "$OUT/app-$abi-release.apk" | grep -c "lib/.*/libomniboard\.so" || true)
+            unzip -l "$OUT/app-$abi-release.apk" | grep -q "lib/$abi/libomniboard\.so" && [ "$libs" = 1 ] ||
+              { echo "::error::app-$abi-release.apk should hold only lib/$abi/libomniboard.so"; exit 1; }
           done
-          ls -l app/build/outputs/apk/release/app-release.apk
+          ls -l $OUT/*.apk
+          ls -l app/src/main/jniLibs/*/libomniboard.so
 
-      - name: Name the APK
+      - name: Name the APKs
         run: |
           if [ "${{ github.event_name }}" = "release" ]; then
-            NAME="omniboard-${{ github.event.release.tag_name }}.apk"
+            BASE="omniboard-${{ github.event.release.tag_name }}"
           else
-            NAME="omniboard-${GITHUB_SHA::7}.apk"
+            BASE="omniboard-${GITHUB_SHA::7}"
           fi
-          cp app/build/outputs/apk/release/app-release.apk "$NAME"
-          sha256sum "$NAME" > "$NAME.sha256"
-          echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
+          OUT=app/build/outputs/apk/release
+          mkdir -p dist
+          cp "$OUT/app-universal-release.apk" "dist/$BASE.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            cp "$OUT/app-$abi-release.apk" "dist/$BASE-$abi.apk"
+          done
+          (cd dist && sha256sum *.apk > "$BASE.apk.sha256")
+          ls -l dist
+          echo "APK_BASE=$BASE" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Upload artifact
@@ -145,12 +147,11 @@ jobs:
         with:
           name: omniboard-apk
           path: |
-            ${{ env.APK_NAME }}
-            ${{ env.APK_NAME }}.sha256
+            dist/
             app/build/outputs/mapping/release/mapping.txt
 
       - name: Attach APK to the Release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "$APK_NAME" "$APK_NAME.sha256" --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber
