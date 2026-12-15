@@ -3,10 +3,81 @@
 
 use crate::keyboard::{Keyboard, Output, Settings, Touch};
 use crate::layout::Metrics;
+use crate::strip::{Section, Strip, StripOut};
 use crate::{emoji, field};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+
+/// The sliding emoji grids by name ("panel", "search").
+fn strips() -> std::sync::MutexGuard<'static, HashMap<String, Strip>> {
+    static S: OnceLock<Mutex<HashMap<String, Strip>>> = OnceLock::new();
+    let m = S.get_or_init(|| Mutex::new(HashMap::new()));
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Deserialize)]
+struct StripArgs {
+    id: String,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    x: f32,
+    #[serde(default)]
+    y: f32,
+    #[serde(default)]
+    t: u64,
+    #[serde(default)]
+    width: f32,
+    #[serde(default)]
+    height: f32,
+    #[serde(default)]
+    density: f32,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: bool,
+    #[serde(default)]
+    section: usize,
+}
+
+fn strip_op(op: &str, args: &str) -> Result<Value, String> {
+    let a: StripArgs = parse(args)?;
+    if a.id.is_empty() || a.id.len() > 16 {
+        return Err("bad strip id".into());
+    }
+    let mut all = strips();
+    if !all.contains_key(&a.id) && all.len() >= 4 {
+        return Err("too many strips".into());
+    }
+    let s = all.entry(a.id.clone()).or_default();
+    let out: StripOut = match op {
+        "strip.size" => s.set_size(a.width, a.height, a.density),
+        "strip.set" => s.set_sections(a.sections, a.labels),
+        "strip.touch" => match a.action.as_str() {
+            "down" => s.down(a.x, a.y, a.t),
+            "move" => s.moved(a.x, a.t),
+            "up" => s.up(a.x, a.t),
+            "cancel" => s.cancel(),
+            _ => return Err("bad touch action".into()),
+        },
+        "strip.jump" => s.jump_to(a.section, a.t),
+        "strip.tick" => s.tick(a.t),
+        "strip.frame" => {
+            return serde_json::to_value(s.frame()).map_err(|e| e.to_string());
+        }
+        _ => return Err(format!("unknown op: {op}")),
+    };
+    let redraw = out.redraw;
+    let mut v = serde_json::to_value(out).map_err(|e| e.to_string())?;
+    if redraw {
+        if let (Some(obj), Ok(frame)) = (v.as_object_mut(), serde_json::to_value(s.frame())) {
+            obj.insert("frame".into(), frame);
+        }
+    }
+    Ok(v)
+}
 
 fn keyboard() -> std::sync::MutexGuard<'static, Keyboard> {
     static KB: OnceLock<Mutex<Keyboard>> = OnceLock::new();
@@ -188,6 +259,7 @@ fn run(op: &str, args: &str) -> Result<Value, String> {
             serde_json::to_value(field::info(a.input_type, a.ime_options))
                 .map_err(|e| e.to_string())?
         }
+        op if op.starts_with("strip.") => strip_op(op, args)?,
         _ => return Err(format!("unknown op: {op}")),
     })
 }
@@ -251,6 +323,32 @@ mod tests {
         assert_eq!(out["actions"][0]["type"], "backspace");
         let out = v("kb.finish", "");
         assert_eq!(out["cancel_timers"], true);
+    }
+
+    #[test]
+    fn the_emoji_strip_over_json() {
+        let o = v(
+            "strip.size",
+            r#"{"id":"t1","width":400,"height":133,"density":1}"#,
+        );
+        assert_eq!(o["redraw"], true);
+        let o = v(
+            "strip.set",
+            r#"{"id":"t1","labels":true,"sections":[{"name":"a","items":["😀","😃","😄"]}]}"#,
+        );
+        assert_eq!(o["frame"]["cells"].as_array().unwrap().len(), 3);
+        v(
+            "strip.touch",
+            r#"{"id":"t1","action":"down","x":20,"y":40,"t":0}"#,
+        );
+        let o = v(
+            "strip.touch",
+            r#"{"id":"t1","action":"up","x":20,"y":40,"t":30}"#,
+        );
+        assert_eq!(o["pick"], "😀");
+        assert!(v("strip.frame", r#"{"id":"t1"}"#)["cells"].is_array());
+        assert!(v("strip.touch", r#"{"id":"t1","action":"fly"}"#)["error"].is_string());
+        assert!(v("strip.tick", r#"{"id":""}"#)["error"].is_string());
     }
 
     #[test]
