@@ -48,7 +48,7 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
     private val searchBox = LinearLayout(context)
     private val searchIcon = TextView(context)
     private val searchHint = TextView(context)
-    private val strip = EmojiStrip(context)
+    private val strip = EmojiStrip(context, "panel")
     private val bottomRow = LinearLayout(context)
     private val abcKey = TextView(context)
     private val tabRow = LinearLayout(context)

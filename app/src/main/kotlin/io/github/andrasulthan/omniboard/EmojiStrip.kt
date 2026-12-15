@@ -6,27 +6,23 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewConfiguration
-import android.widget.OverScroller
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
- * Emoji in a few rows that slide sideways, one section after another, like the
- * iPhone emoji keyboard. Each section starts in a new column and has its name
- * above it; the name of the section in view stays pinned at the left.
+ * Emoji in rows that slide sideways, like the iPhone emoji keyboard.
  *
- * With [showLabels] off and one row it is the result line of the emoji search.
+ * All of it is decided in Rust (rust/core/src/strip.rs): rows, positions, which
+ * emoji a finger touches, sliding and flicking, the pinned section names and the
+ * section in view. This view only draws the cells Rust lists and passes touches
+ * and animation frames to it.
  */
-class EmojiStrip(context: Context) : View(context) {
+class EmojiStrip(context: Context, private val id: String) : View(context) {
 
     class Section(val name: String, val items: List<String>)
 
@@ -37,29 +33,19 @@ class EmojiStrip(context: Context) : View(context) {
 
     var listener: Listener? = null
     var hapticsEnabled = true
+
+    /** Section names above the grid (off for the one-line search results). */
     var showLabels = true
-        set(v) {
-            field = v
-            requestLayout()
-        }
 
     /** Shown when there is nothing to show (no search results). */
     var emptyText = ""
 
     private val dm = resources.displayMetrics
     private fun dp(v: Float) = v * dm.density
+    private val debug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    private val cellMin = dp(36f)
-    private val sectionGap = dp(14f)
-    private val padStart = dp(6f)
-    private val labelHeight get() = if (showLabels) dp(18f) else 0f
-
-    private var sections: List<Section> = emptyList()
-    private var starts = IntArray(0) // first column of each section
-    private var totalColumns = 0
-    private var rows = 4
-    private var cell = cellMin
     private var palette = Palette.DARK
+    private var frame: JSONObject? = null
 
     private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -69,19 +55,13 @@ class EmojiStrip(context: Context) : View(context) {
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
-    private val scroller = OverScroller(context)
-    private var velocity: VelocityTracker? = null
-    private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
-    private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity
-
-    private var scroll = 0f
-    private var downX = 0f
-    private var lastX = 0f
-    private var dragging = false
-    private var pressed = -1 // flat index of the pressed emoji
-    private var sectionInView = -1
-    private val debug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    private var ticking = false
+    private val tick = object : Runnable {
+        override fun run() {
+            ticking = false
+            handle(call("strip.tick", JSONObject().put("t", SystemClock.uptimeMillis())))
+        }
+    }
 
     fun setPalette(p: Palette) {
         palette = p
@@ -89,62 +69,57 @@ class EmojiStrip(context: Context) : View(context) {
     }
 
     fun setSections(list: List<Section>) {
-        sections = list.filter { it.items.isNotEmpty() }
-        relayoutColumns()
-        scroller.forceFinished(true)
-        scroll = 0f
-        sectionInView = -1
-        reportSection()
-        invalidate()
+        val arr = JSONArray()
+        for (s in list) arr.put(JSONObject().put("name", s.name).put("items", JSONArray(s.items)))
+        handle(call("strip.set", JSONObject().put("labels", showLabels).put("sections", arr)))
     }
 
     fun scrollToSection(index: Int) {
-        if (index !in starts.indices) return
-        val target = clampScroll(columnX(starts[index]) - padStart)
-        scroller.forceFinished(true)
-        scroller.startScroll(scroll.roundToInt(), 0, (target - scroll).roundToInt(), 0, 260)
-        postInvalidateOnAnimation()
+        handle(call("strip.jump", JSONObject().put("section", index).put("t", SystemClock.uptimeMillis())))
     }
 
-    // ---------- geometry ----------
+    private fun call(op: String, args: JSONObject): JSONObject? = Native.run(op, args.put("id", id))
 
-    private fun relayoutColumns() {
-        val gridH = height - labelHeight
-        rows = if (gridH <= 0f) 4 else max(1, (gridH / cellMin).toInt())
-        cell = if (gridH <= 0f) cellMin else gridH / rows
-        emojiPaint.textSize = cell * 0.62f
-        starts = IntArray(sections.size)
-        var col = 0
-        sections.forEachIndexed { i, s ->
-            starts[i] = col
-            col += ceil(s.items.size / rows.toFloat()).toInt()
+    private fun handle(out: JSONObject?) {
+        out ?: return
+        out.optJSONObject("frame")?.let {
+            frame = it
+            invalidate()
         }
-        totalColumns = col
+        if (out.has("pick")) {
+            val e = out.optString("pick")
+            if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            listener?.onPick(e)
+        }
+        if (out.has("section")) {
+            listener?.onSectionInView(out.optInt("section"))
+        }
+        if (out.optBoolean("animating") && !ticking) {
+            ticking = true
+            postOnAnimation(tick)
+        }
     }
-
-    /** Sections before column [col] add a gap each. */
-    private fun sectionOf(col: Int): Int {
-        var s = 0
-        while (s + 1 < starts.size && starts[s + 1] <= col) s++
-        return s
-    }
-
-    private fun columnX(col: Int): Float = padStart + col * cell + sectionOf(col) * sectionGap
-
-    private fun contentWidth(): Float =
-        if (totalColumns == 0) 0f else columnX(totalColumns - 1) + cell + padStart
-
-    private fun clampScroll(v: Float): Float = v.coerceIn(0f, max(0f, contentWidth() - width))
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        relayoutColumns()
-        scroll = clampScroll(scroll)
+        handle(
+            call(
+                "strip.size",
+                JSONObject().put("width", w.toDouble()).put("height", h.toDouble()).put("density", dm.density.toDouble()),
+            ),
+        )
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(tick)
+        ticking = false
     }
 
     // ---------- drawing ----------
 
     override fun onDraw(canvas: Canvas) {
-        if (sections.isEmpty()) {
+        val f = frame
+        if (f == null || f.optBoolean("empty", true)) {
             if (emptyText.isNotEmpty()) {
                 labelPaint.color = palette.hint
                 labelPaint.textAlign = Paint.Align.CENTER
@@ -153,152 +128,63 @@ class EmojiStrip(context: Context) : View(context) {
             }
             return
         }
-        val top = labelHeight
-        var flat = 0
-        sections.forEachIndexed { si, s ->
-            val first = starts[si]
-            val cols = ceil(s.items.size / rows.toFloat()).toInt()
-            val x0 = columnX(first) - scroll
-            val x1 = x0 + cols * cell
-            if (x1 >= 0 && x0 <= width) {
-                s.items.forEachIndexed { i, e ->
-                    val x = x0 + (i / rows) * cell
-                    if (x + cell >= 0 && x <= width) {
-                        val y = top + (i % rows) * cell
-                        if (flat + i == pressed) {
-                            pressPaint.color = palette.special
-                            rect.set(x + dp(2f), y + dp(2f), x + cell - dp(2f), y + cell - dp(2f))
-                            canvas.drawRoundRect(rect, dp(10f), dp(10f), pressPaint)
-                        }
-                        val ty = y + cell / 2f - (emojiPaint.descent() + emojiPaint.ascent()) / 2f
-                        canvas.drawText(e, x + cell / 2f, ty, emojiPaint)
-                    }
-                }
-            }
-            if (showLabels) drawLabel(canvas, si, x0, x1)
-            flat += s.items.size
-        }
-    }
+        val cell = f.optDouble("cell", 0.0).toFloat()
+        if (cell <= 0f) return
+        emojiPaint.textSize = cell * 0.62f
 
-    /** The name sticks to the left edge while its section is in view. */
-    private fun drawLabel(canvas: Canvas, si: Int, x0: Float, x1: Float) {
-        val name = sections[si].name.uppercase()
-        val w = labelPaint.measureText(name)
-        var x = max(x0 + dp(4f), padStart + dp(4f))
-        x = min(x, x1 - w - dp(4f))
-        if (x + w < 0 || x > width) return
+        f.optJSONArray("pressed")?.let {
+            val x = it.optDouble(0).toFloat()
+            val y = it.optDouble(1).toFloat()
+            pressPaint.color = palette.special
+            rect.set(x + dp(2f), y + dp(2f), x + cell - dp(2f), y + cell - dp(2f))
+            canvas.drawRoundRect(rect, dp(10f), dp(10f), pressPaint)
+        }
+
+        val cells = f.optJSONArray("cells") ?: JSONArray()
+        val lift = (emojiPaint.descent() + emojiPaint.ascent()) / 2f
+        for (i in 0 until cells.length()) {
+            val c = cells.optJSONObject(i) ?: continue
+            val x = c.optDouble("x").toFloat()
+            val y = c.optDouble("y").toFloat()
+            canvas.drawText(c.optString("e"), x + cell / 2f, y + cell / 2f - lift, emojiPaint)
+        }
+
+        val labels = f.optJSONArray("labels") ?: JSONArray()
         labelPaint.color = palette.hint
-        canvas.drawText(name, x, labelHeight - dp(5f), labelPaint)
-    }
-
-    override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            scroll = clampScroll(scroller.currX.toFloat())
-            reportSection()
-            postInvalidateOnAnimation()
-        }
-    }
-
-    private fun reportSection() {
-        if (sections.isEmpty()) return
-        // The section that fills the middle of the view.
-        val mid = scroll + width / 3f
-        var s = 0
-        while (s + 1 < starts.size && columnX(starts[s + 1]) <= mid) s++
-        if (scroll >= contentWidth() - width - 1 && width > 0) s = sections.lastIndex
-        if (s != sectionInView) {
-            sectionInView = s
-            listener?.onSectionInView(s)
+        for (i in 0 until labels.length()) {
+            val l = labels.optJSONObject(i) ?: continue
+            canvas.drawText(l.optString("t"), l.optDouble("x").toFloat(), l.optDouble("y").toFloat(), labelPaint)
         }
     }
 
     // ---------- touch ----------
 
-    private fun emojiAt(x: Float, y: Float): Int {
-        if (y < labelHeight) return -1
-        val row = ((y - labelHeight) / cell).toInt()
-        if (row !in 0 until rows) return -1
-        val cx = x + scroll
-        var flat = 0
-        sections.forEachIndexed { si, s ->
-            val x0 = columnX(starts[si])
-            val col = ((cx - x0) / cell).toInt()
-            val cols = ceil(s.items.size / rows.toFloat()).toInt()
-            if (cx >= x0 && col < cols) {
-                val i = col * rows + row
-                return if (i < s.items.size) flat + i else -1
-            }
-            flat += s.items.size
-        }
-        return -1
-    }
-
-    private fun emojiByFlat(flat: Int): String? {
-        var f = flat
-        for (s in sections) {
-            if (f < s.items.size) return s.items[f]
-            f -= s.items.size
-        }
-        return null
+    private fun touch(action: String, e: MotionEvent) {
+        handle(
+            call(
+                "strip.touch",
+                JSONObject()
+                    .put("action", action)
+                    .put("x", e.x.toDouble())
+                    .put("y", e.y.toDouble())
+                    .put("t", e.eventTime),
+            ),
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (velocity == null) velocity = VelocityTracker.obtain()
-        velocity?.addMovement(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                scroller.forceFinished(true)
-                downX = e.x
-                lastX = e.x
-                dragging = false
-                pressed = emojiAt(e.x, e.y)
                 parent?.requestDisallowInterceptTouchEvent(true)
-                invalidate()
+                touch("down", e)
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (!dragging && abs(e.x - downX) > slop) {
-                    dragging = true
-                    pressed = -1
-                }
-                if (dragging) {
-                    scroll = clampScroll(scroll + (lastX - e.x))
-                    reportSection()
-                    invalidate()
-                }
-                lastX = e.x
-            }
+            MotionEvent.ACTION_MOVE -> touch("move", e)
             MotionEvent.ACTION_UP -> {
-                if (debug) Log.i("OBTEST", "strip up dragged=$dragging scroll=${scroll.roundToInt()} max=${(contentWidth() - width).roundToInt()}")
-                if (dragging) {
-                    velocity?.computeCurrentVelocity(1000, maxFling.toFloat())
-                    val vx = velocity?.xVelocity ?: 0f
-                    if (abs(vx) > minFling) {
-                        scroller.fling(
-                            scroll.roundToInt(), 0, -vx.roundToInt(), 0,
-                            0, max(0, (contentWidth() - width).roundToInt()), 0, 0,
-                        )
-                        postInvalidateOnAnimation()
-                    }
-                } else if (pressed >= 0) {
-                    emojiByFlat(pressed)?.let {
-                        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        listener?.onPick(it)
-                    }
-                }
-                pressed = -1
-                dragging = false
-                velocity?.recycle()
-                velocity = null
-                invalidate()
+                touch("up", e)
+                if (debug) Log.i("OBTEST", "strip up ${frame?.optJSONArray("cells")?.optJSONObject(0)?.optDouble("x")}")
             }
-            MotionEvent.ACTION_CANCEL -> {
-                pressed = -1
-                dragging = false
-                velocity?.recycle()
-                velocity = null
-                invalidate()
-            }
+            MotionEvent.ACTION_CANCEL -> touch("cancel", e)
         }
         return true
     }

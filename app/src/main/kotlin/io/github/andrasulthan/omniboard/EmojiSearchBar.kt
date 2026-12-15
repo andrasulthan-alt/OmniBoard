@@ -35,7 +35,7 @@ class EmojiSearchBar(context: Context, private val listener: Listener) : LinearL
     private val box = LinearLayout(context)
     private val text = TextView(context)
     private val cursor = TextView(context)
-    private val results = EmojiStrip(context)
+    private val results = EmojiStrip(context, "search")
     private var palette = Palette.DARK
     private var recent: List<String> = emptyList()
 
