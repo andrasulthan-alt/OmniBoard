@@ -30,4 +30,7 @@
     <string name="last_crash">Crash terakhir (hanya tersimpan di HP ini):</string>
     <string name="clear">Hapus</string>
     <string name="core_missing">tidak ada</string>
+    <string name="search_emoji">Cari emoji</string>
+    <string name="recent_emoji">Terakhir</string>
+    <string name="no_emoji_found">Emoji tidak ditemukan</string>
 </resources>
