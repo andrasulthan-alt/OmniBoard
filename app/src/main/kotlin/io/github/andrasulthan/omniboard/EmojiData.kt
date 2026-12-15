@@ -25,6 +25,9 @@ object EmojiData {
     private val paint = Paint()
     private val cache = HashMap<Int, List<String>>()
 
+    /** Only the emoji this phone can draw. */
+    fun drawable(list: List<String>): List<String> = list.filter { it.isNotBlank() && paint.hasGlyph(it) }
+
     /** Emoji of a category that this phone can actually display (older phones hide newer emoji). */
     fun supported(index: Int): List<String> = cache.getOrPut(index) {
         categories.getOrNull(index)?.all?.filter { paint.hasGlyph(it) } ?: emptyList()

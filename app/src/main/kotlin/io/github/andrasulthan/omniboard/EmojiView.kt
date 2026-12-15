@@ -2,35 +2,41 @@ package io.github.andrasulthan.omniboard
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
+import android.content.pm.ApplicationInfo
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AbsListView
-import android.widget.BaseAdapter
-import android.widget.GridView
 import android.widget.LinearLayout
 import android.widget.TextView
 
+/**
+ * The emoji panel, laid out like the iPhone one: a search box on top, emoji in
+ * rows that slide sideways through all categories, and at the bottom "abc",
+ * one icon per category and delete.
+ */
 class EmojiView(context: Context, private val listener: Listener) : LinearLayout(context) {
 
     interface Listener {
         fun onEmoji(emoji: String)
         fun onEmojiDelete()
-        fun onEmojiSpace()
         fun onEmojiBack()
+        fun onEmojiSearch()
     }
 
     var hapticsEnabled = true
+        set(v) {
+            field = v
+            strip.hapticsEnabled = v
+        }
 
     private val match = ViewGroup.LayoutParams.MATCH_PARENT
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -39,21 +45,18 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
     private var palette = Palette.DARK
     private val dotFont = DotFont.get(context)
 
-    private val tabRow = LinearLayout(context)
-    private val label = TextView(context)
-    private val grid = GridView(context)
+    private val searchBox = LinearLayout(context)
+    private val searchIcon = TextView(context)
+    private val searchHint = TextView(context)
+    private val strip = EmojiStrip(context)
     private val bottomRow = LinearLayout(context)
     private val abcKey = TextView(context)
-    private val spaceKey = LinearLayout(context)
-    private val spaceDot = View(context)
-    private val spaceText = TextView(context)
+    private val tabRow = LinearLayout(context)
     private val deleteKey = TextView(context)
 
     private val tabTexts = mutableListOf<TextView>()
     private val tabDots = mutableListOf<View>()
-
-    private var recent: List<String> = emptyList()
-    private var items: List<String> = emptyList()
+    private var hasRecent = false
 
     private val grayscale = Paint().apply {
         colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
@@ -67,77 +70,33 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
         }
     }
 
-    private val adapter = object : BaseAdapter() {
-        override fun getCount() = items.size
-        override fun getItem(position: Int): Any = items[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val tv = (convertView as? TextView) ?: TextView(context).apply {
-                gravity = Gravity.CENTER
-                textSize = 26f
-                layoutParams = AbsListView.LayoutParams(match, dp(44))
-            }
-            tv.setTextColor(palette.text)
-            tv.text = items[position]
-            return tv
-        }
-    }
-
     init {
-        orientation = LinearLayout.VERTICAL
+        orientation = VERTICAL
 
-        // ---- category tabs ----
-        tabRow.orientation = LinearLayout.HORIZONTAL
-        tabRow.gravity = Gravity.CENTER_VERTICAL
-        val icons = listOf("🕘") + EmojiData.categories.map { it.icon }
-        icons.forEachIndexed { i, icon ->
-            val cell = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(0, dp(4), 0, dp(4))
-            }
-            val tv = TextView(context).apply {
-                text = icon
-                textSize = 18f
-                gravity = Gravity.CENTER
-            }
-            val dot = View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xFFD71921.toInt())
-                }
-            }
-            cell.addView(tv, LinearLayout.LayoutParams(wrap, wrap))
-            cell.addView(dot, LinearLayout.LayoutParams(dp(5), dp(5)).apply { topMargin = dp(3) })
-            cell.setOnClickListener { tap(); select(i) }
-            tabRow.addView(cell, LinearLayout.LayoutParams(0, wrap, 1f))
-            tabTexts.add(tv)
-            tabDots.add(dot)
+        // ---- search box ----
+        searchBox.orientation = HORIZONTAL
+        searchBox.gravity = Gravity.CENTER_VERTICAL
+        searchBox.setPadding(dp(12), 0, dp(12), 0)
+        searchIcon.text = "⌕"
+        searchIcon.textSize = 17f
+        searchHint.text = context.getString(R.string.search_emoji)
+        searchHint.textSize = 14f
+        searchBox.addView(searchIcon, LayoutParams(wrap, wrap))
+        searchBox.addView(searchHint, LayoutParams(0, wrap, 1f).apply { marginStart = dp(8) })
+        searchBox.setOnClickListener { tap(); listener.onEmojiSearch() }
+        addView(searchBox, LayoutParams(match, dp(36)).apply { setMargins(dp(8), dp(6), dp(8), dp(2)) })
+
+        // ---- emoji, sliding sideways ----
+        strip.listener = object : EmojiStrip.Listener {
+            override fun onPick(emoji: String) = listener.onEmoji(emoji)
+            override fun onSectionInView(index: Int) = highlight(index)
         }
-        addView(tabRow, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(4) })
+        addView(strip, LayoutParams(match, 0, 1f))
 
-        // ---- category name ----
-        label.textSize = 12f
-        label.typeface = dotFont
-        label.setPadding(dp(12), dp(2), dp(12), dp(2))
-        addView(label, LinearLayout.LayoutParams(match, wrap))
-
-        // ---- emoji grid ----
-        grid.numColumns = 8
-        grid.adapter = adapter
-        grid.isVerticalScrollBarEnabled = false
-        grid.overScrollMode = View.OVER_SCROLL_NEVER
-        grid.setSelector(ColorDrawable(Color.TRANSPARENT))
-        grid.setPadding(dp(4), 0, dp(4), 0)
-        grid.setOnItemClickListener { _, _, position, _ ->
-            tap()
-            listener.onEmoji(items[position])
-        }
-        addView(grid, LinearLayout.LayoutParams(match, 0, 1f))
-
-        // ---- bottom row: abc | space | delete ----
-        bottomRow.orientation = LinearLayout.HORIZONTAL
-        bottomRow.setPadding(dp(3), dp(3), dp(3), dp(3))
+        // ---- abc | category icons | delete ----
+        bottomRow.orientation = HORIZONTAL
+        bottomRow.gravity = Gravity.CENTER_VERTICAL
+        bottomRow.setPadding(dp(4), dp(2), dp(4), dp(4))
 
         abcKey.text = "abc"
         abcKey.typeface = dotFont
@@ -145,75 +104,102 @@ class EmojiView(context: Context, private val listener: Listener) : LinearLayout
         abcKey.gravity = Gravity.CENTER
         abcKey.setOnClickListener { tap(); listener.onEmojiBack() }
 
-        spaceKey.orientation = LinearLayout.HORIZONTAL
-        spaceKey.gravity = Gravity.CENTER
-        spaceText.text = "omniboard"
-        spaceText.typeface = dotFont
-        spaceText.textSize = 11f
-        spaceKey.addView(spaceDot, LinearLayout.LayoutParams(dp(7), dp(7)))
-        spaceKey.addView(spaceText, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(7) })
-        spaceKey.setOnClickListener { tap(); listener.onEmojiSpace() }
+        tabRow.orientation = HORIZONTAL
+        tabRow.gravity = Gravity.CENTER_VERTICAL
 
         deleteKey.text = "⌫"
-        deleteKey.textSize = 20f
+        deleteKey.textSize = 18f
         deleteKey.gravity = Gravity.CENTER
         setupDeleteRepeat()
 
-        val half = dp(2)
-        bottomRow.addView(abcKey, LinearLayout.LayoutParams(0, match, 1.5f).apply { setMargins(half, half, half, half) })
-        bottomRow.addView(spaceKey, LinearLayout.LayoutParams(0, match, 7f).apply { setMargins(half, half, half, half) })
-        bottomRow.addView(deleteKey, LinearLayout.LayoutParams(0, match, 1.5f).apply { setMargins(half, half, half, half) })
-        addView(bottomRow, LinearLayout.LayoutParams(match, dp(54)))
+        bottomRow.addView(abcKey, LayoutParams(dp(48), dp(34)))
+        bottomRow.addView(tabRow, LayoutParams(0, match, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        bottomRow.addView(deleteKey, LayoutParams(dp(48), dp(34)))
+        addView(bottomRow, LayoutParams(match, dp(44)))
 
         setPalette(Palette.DARK)
+    }
+
+    private fun buildTabs() {
+        tabRow.removeAllViews()
+        tabTexts.clear()
+        tabDots.clear()
+        val icons = (if (hasRecent) listOf("🕘") else emptyList()) + EmojiData.categories.map { it.icon }
+        icons.forEachIndexed { i, icon ->
+            val cell = LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER
+            }
+            val tv = TextView(context).apply {
+                text = icon
+                textSize = 15f
+                gravity = Gravity.CENTER
+            }
+            val dot = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(palette.accent)
+                }
+            }
+            cell.addView(tv, LayoutParams(wrap, wrap))
+            cell.addView(dot, LayoutParams(dp(4), dp(4)).apply { topMargin = dp(2) })
+            cell.setOnClickListener { tap(); strip.scrollToSection(i) }
+            tabRow.addView(cell, LayoutParams(0, match, 1f))
+            tabTexts.add(tv)
+            tabDots.add(dot)
+        }
+    }
+
+    private val debug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    private fun highlight(index: Int) {
+        if (debug) Log.i("OBTEST", "emoji section $index")
+        tabTexts.forEachIndexed { i, tv ->
+            val on = i == index
+            tv.alpha = if (on) 1f else 0.5f
+            if (on) tv.setLayerType(View.LAYER_TYPE_NONE, null)
+            else tv.setLayerType(View.LAYER_TYPE_HARDWARE, grayscale)
+            tabDots[i].visibility = if (on) View.VISIBLE else View.INVISIBLE
+        }
     }
 
     fun setPalette(p: Palette) {
         palette = p
         setBackgroundColor(p.background)
-        label.setTextColor(p.hint)
+        searchBox.background = round(p.key, dp(18))
+        searchIcon.setTextColor(p.hint)
+        searchHint.setTextColor(p.hint)
         abcKey.setTextColor(p.text)
-        abcKey.background = keyBg(p.special, dp(12))
-        spaceKey.background = keyBg(p.key, dp(100))
-        spaceText.setTextColor(p.hint)
-        spaceDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(p.accent)
-        }
+        abcKey.background = round(p.special, dp(10))
         deleteKey.setTextColor(p.text)
-        deleteKey.background = keyBg(p.special, dp(12))
-        adapter.notifyDataSetChanged()
+        deleteKey.background = round(p.special, dp(10))
+        strip.setPalette(p)
+        tabDots.forEach { (it.background as? GradientDrawable)?.setColor(p.accent) }
     }
 
-    /** Called every time the panel opens. Starts on "recent" if there is any history. */
+    /** Called every time the panel opens: recent emoji first, if there are any. */
     fun show(recentEmojis: List<String>) {
-        recent = recentEmojis
-        select(if (recent.isEmpty()) 1 else 0)
+        val recent = recentEmojis.filter { it.isNotBlank() }
+        hasRecent = recent.isNotEmpty()
+        val sections = mutableListOf<EmojiStrip.Section>()
+        if (hasRecent) sections.add(EmojiStrip.Section(context.getString(R.string.recent_emoji), recent))
+        EmojiData.categories.forEachIndexed { i, c ->
+            sections.add(EmojiStrip.Section(c.name, EmojiData.supported(i)))
+        }
+        buildTabs()
+        strip.setSections(sections)
+        highlight(0)
     }
 
     fun reset() {
         handler.removeCallbacksAndMessages(null)
     }
 
-    private fun select(index: Int) {
-        items = if (index == 0) recent else EmojiData.supported(index - 1)
-        label.text = if (index == 0) "recent" else EmojiData.categories.getOrNull(index - 1)?.name ?: ""
-        tabTexts.forEachIndexed { i, tv ->
-            val on = i == index
-            tv.alpha = if (on) 1f else 0.55f
-            if (on) tv.setLayerType(View.LAYER_TYPE_NONE, null)
-            else tv.setLayerType(View.LAYER_TYPE_HARDWARE, grayscale)
-            tabDots[i].visibility = if (on) View.VISIBLE else View.INVISIBLE
-        }
-        adapter.notifyDataSetChanged()
-        grid.setSelection(0)
-    }
-
     private fun tap() {
         if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
-    private fun keyBg(color: Int, radius: Int) = GradientDrawable().apply {
+    private fun round(color: Int, radius: Int) = GradientDrawable().apply {
         cornerRadius = radius.toFloat()
         setColor(color)
     }

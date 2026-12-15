@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,10 +22,15 @@ import org.json.JSONObject
  * (rust/core) asks for: type text, delete, move the cursor, start timers,
  * vibrate and redraw. It never reads the text you type.
  */
-class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Listener {
+class OmniImeService :
+    InputMethodService(),
+    KeyboardView.Listener,
+    EmojiView.Listener,
+    EmojiSearchBar.Listener {
 
     private var keyboard: KeyboardView? = null
     private var emojiPanel: EmojiView? = null
+    private var searchBar: EmojiSearchBar? = null
     private val timers = Handler(Looper.getMainLooper())
 
     /** Passwords and fields that ask us not to learn: no emoji history there. */
@@ -49,9 +55,12 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
         kb.setDark(Prefs(this).isDark(this))
         val ev = EmojiView(this, this)
         ev.visibility = View.GONE
+        val sb = EmojiSearchBar(this, this)
+        sb.visibility = View.GONE
         keyboard = kb
         emojiPanel = ev
-        return FrameLayout(this).apply {
+        searchBar = sb
+        val keys = FrameLayout(this).apply {
             addView(
                 kb,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -61,11 +70,18 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
+        // The emoji search line sits above the keys while it is open.
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(sb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(keys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         hideEmoji()
+        searchBar?.visibility = View.GONE
         val prefs = Prefs(this)
         keyboard?.setDark(prefs.isDark(this))
         apply(
@@ -94,6 +110,7 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
         super.onFinishInputView(finishingInput)
         timers.removeCallbacksAndMessages(null)
         hideEmoji()
+        searchBar?.visibility = View.GONE
         apply(Native.run("kb.finish"))
         keyboard?.reset()
     }
@@ -172,6 +189,7 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
             if (out.has("trackpad")) kb.setTrackpad(out.optBoolean("trackpad"))
             out.optJSONObject("frame")?.let { kb.setFrame(it, out.optBoolean("layout")) }
         }
+        out.optJSONObject("search")?.let { showSearch(it) }
         if (out.optBoolean("caps")) askCaps()
     }
 
@@ -253,7 +271,41 @@ class OmniImeService : InputMethodService(), KeyboardView.Listener, EmojiView.Li
 
     override fun onEmojiDelete() = apply(Native.run("kb.press", JSONObject().put("kind", "delete")))
 
-    override fun onEmojiSpace() = apply(Native.run("kb.press", JSONObject().put("kind", "space")))
+    override fun onEmojiSearch() {
+        apply(Native.run("kb.search", JSONObject().put("on", true)))
+    }
+
+    // ---------- emoji search ----------
+
+    /** While the search is open the letters fill the search box (decided in Rust). */
+    private fun showSearch(s: JSONObject) {
+        val sb = searchBar ?: return
+        if (!s.optBoolean("active")) {
+            sb.visibility = View.GONE
+            return
+        }
+        if (sb.visibility != View.VISIBLE) {
+            val prefs = Prefs(this)
+            sb.hapticsEnabled = prefs.haptics
+            sb.setPalette(if (prefs.isDark(this)) Palette.DARK else Palette.LIGHT)
+            sb.open(if (privateField) emptyList() else EmojiData.drawable(prefs.recentEmojis))
+            hideEmoji()
+            sb.visibility = View.VISIBLE
+            if (debug) Log.i("OBTEST", "search shown")
+        }
+        val arr = s.optJSONArray("results")
+        val found = if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it) }
+        val query = s.optString("query")
+        sb.update(query, EmojiData.drawable(found))
+        if (debug) Log.i("OBTEST", "search ${JSONObject.quote(query)} ${found.size}")
+    }
+
+    override fun onSearchPick(emoji: String) = onEmoji(emoji)
+
+    override fun onSearchClose() {
+        apply(Native.run("kb.search", JSONObject().put("on", false)))
+        showEmoji()
+    }
 
     override fun onEmojiBack() {
         hideEmoji()
