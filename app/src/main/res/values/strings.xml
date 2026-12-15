@@ -30,4 +30,7 @@
     <string name="last_crash">Last crash (stored only on this phone):</string>
     <string name="clear">Clear</string>
     <string name="core_missing">missing</string>
+    <string name="search_emoji">Search emoji</string>
+    <string name="recent_emoji">Recent</string>
+    <string name="no_emoji_found">No emoji found</string>
 </resources>
