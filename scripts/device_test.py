@@ -404,10 +404,13 @@ g = geom("emojistrip") or [0, int(ay - 40 * dpx), width, int(130 * dpx)]
 note(f"emoji strip at {g}")
 sx0, sy0, sw, shh = g
 swipe_y = sy0 + int(shh * 0.6)
-for _ in range(3):
+# Smileys alone is several screens wide, so keep sliding until the next
+# category comes into view (or give up after ten slides).
+for _ in range(10):
     sh(f"input swipe {sx0 + int(sw * 0.85)} {swipe_y} {sx0 + int(sw * 0.1)} {swipe_y} 300")
-    time.sleep(0.5)
-time.sleep(1.0)
+    if wait(lambda: last_section() > max(start, 0), 1.5):
+        break
+time.sleep(0.5)
 shot("04-emoji-slid")
 if not check("emoji slide sideways to the next categories", last_section() > max(start, 0),
              f"section {start} -> {last_section()}"):
