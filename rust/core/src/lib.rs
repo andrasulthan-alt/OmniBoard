@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod emoji;
+mod emoji_words;
 pub mod field;
 pub mod keyboard;
 pub mod layout;

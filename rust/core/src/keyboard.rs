@@ -104,7 +104,22 @@ pub struct Output {
     /// The trackpad started (true) or ended (false): fade the labels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trackpad: Option<bool>,
+    /// Emoji search opened, changed or closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchState>,
 }
+
+/// Emoji search: while it is open, the letters typed go into the search box
+/// instead of the text field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SearchState {
+    pub active: bool,
+    pub query: String,
+    pub results: Vec<&'static str>,
+}
+
+/// Longest search text kept (characters).
+pub const SEARCH_LEN_MAX: usize = 40;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -241,6 +256,8 @@ pub struct Keyboard {
     /// report that matches one needs no new capital check.
     expected: VecDeque<Selection>,
     gen: u32,
+    /// The emoji search text while the search is open.
+    search: Option<String>,
 }
 
 impl Default for Keyboard {
@@ -265,6 +282,7 @@ impl Keyboard {
             sel: Selection::UNKNOWN,
             expected: VecDeque::new(),
             gen: 0,
+            search: None,
         }
     }
 
@@ -295,6 +313,7 @@ impl Keyboard {
             end: sel_end,
         };
         self.expected.clear();
+        self.search = None;
         self.shift = Shift::Off;
         self.last_shift_tap = None;
         self.page = if field.numeric {
@@ -309,7 +328,44 @@ impl Keyboard {
 
     /// The keyboard was hidden.
     pub fn finish(&mut self) -> Output {
+        self.search = None;
         self.stop_touch()
+    }
+
+    /// Opens (true) or closes (false) the emoji search. While it is open the
+    /// letter keys fill the search box; nothing reaches the text field.
+    pub fn set_search(&mut self, on: bool) -> Output {
+        let mut out = self.stop_touch();
+        self.search = if on { Some(String::new()) } else { None };
+        self.page = Page::Letters;
+        self.shift = Shift::Off;
+        self.relayout(&mut out);
+        if !on {
+            out.caps = true;
+        }
+        out.search = Some(self.search_state());
+        out
+    }
+
+    fn search_state(&self) -> SearchState {
+        let query = self.search.clone().unwrap_or_default();
+        SearchState {
+            active: self.search.is_some(),
+            results: crate::emoji::search(&query),
+            query,
+        }
+    }
+
+    /// Closes the search and goes back to the emoji panel.
+    fn end_search(&mut self, out: &mut Output) {
+        self.search = None;
+        out.actions.push(Action::ShowEmoji);
+        out.search = Some(self.search_state());
+        out.redraw = true;
+    }
+
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
     }
 
     // ---------- reports from the field ----------
@@ -317,7 +373,12 @@ impl Keyboard {
     /// Answer to `Output::caps`: does the field want a capital here?
     pub fn caps(&mut self, on: bool) -> Output {
         let before = self.shift;
-        if self.page != Page::Letters {
+        if self.search.is_some() {
+            // Search words need no capitals.
+            if self.shift != Shift::Locked {
+                self.shift = Shift::Off;
+            }
+        } else if self.page != Page::Letters {
             self.shift = Shift::Off;
         } else if self.shift != Shift::Locked {
             self.shift = if on && self.settings.auto_cap {
@@ -548,6 +609,10 @@ impl Keyboard {
     }
 
     fn start_trackpad(&mut self, x: f32, y: f32, out: &mut Output) {
+        if self.search.is_some() {
+            // The cursor lives in the text field; the search box has none.
+            return;
+        }
         self.set_long_fired();
         self.new_timers(out);
         let cursor = if self.sel.known() {
@@ -593,6 +658,7 @@ impl Keyboard {
             }
             Kind::Space => self.commit(" ".to_string(), out),
             Kind::Delete => self.delete(out),
+            Kind::Enter if self.search.is_some() => self.end_search(out),
             Kind::Enter => {
                 match self.field.enter_action {
                     Some(action) => {
@@ -626,6 +692,7 @@ impl Keyboard {
                 self.go_to(Page::Letters, out);
                 out.caps = true;
             }
+            Kind::Emoji if self.search.is_some() => self.end_search(out),
             Kind::Emoji => out.actions.push(Action::ShowEmoji),
         }
     }
@@ -639,6 +706,14 @@ impl Keyboard {
     }
 
     fn commit(&mut self, text: String, out: &mut Output) {
+        if let Some(q) = self.search.as_mut() {
+            if q.chars().count() + text.chars().count() <= SEARCH_LEN_MAX {
+                q.push_str(&text);
+            }
+            out.search = Some(self.search_state());
+            out.redraw = true;
+            return;
+        }
         let len = utf16_len(&text);
         out.actions.push(Action::Commit { text });
         self.expect_after_insert(len);
@@ -646,6 +721,11 @@ impl Keyboard {
     }
 
     fn delete(&mut self, out: &mut Output) {
+        if let Some(q) = self.search.as_mut() {
+            q.pop();
+            out.search = Some(self.search_state());
+            return;
+        }
         if self.sel.has_text() {
             out.actions.push(Action::DeleteSelection);
             let at = self.sel.low();
@@ -736,7 +816,11 @@ impl Keyboard {
             } else {
                 self.pointer.map(|p| p.key)
             },
-            enter: self.field.enter_icon,
+            enter: if self.search.is_some() {
+                EnterIcon::Done
+            } else {
+                self.field.enter_icon
+            },
             keys,
         }
     }
@@ -874,6 +958,9 @@ mod tests {
             out.actions.extend(up.actions.clone());
             out.caps |= up.caps;
             out.layout |= up.layout;
+            if up.search.is_some() {
+                out.search = up.search.clone();
+            }
             out
         }
 
@@ -1260,6 +1347,83 @@ mod tests {
         });
         assert_eq!(o.actions, vec![Action::Commit { text: "C".into() }]);
         assert!(!k.kb.selection(3, 3, k.t).caps);
+    }
+
+    #[test]
+    fn emoji_search_types_into_the_search_box() {
+        let mut k = Kb::new(TEXT | CAP_SENTENCES, 0);
+        let o = k.kb.set_search(true);
+        assert_eq!(o.search.as_ref().map(|s| s.active), Some(true));
+        assert!(k.kb.searching());
+        assert_eq!(k.kb.shift(), Shift::Off, "no capital in the search box");
+        let mut last = None;
+        for c in ["k", "u", "c", "i", "n", "g"] {
+            let o = k.tap(c);
+            assert!(
+                !o.actions.iter().any(|a| matches!(a, Action::Commit { .. })),
+                "nothing reaches the text field"
+            );
+            if o.search.is_some() {
+                last = o.search;
+            }
+        }
+        let s = last.expect("search updates");
+        assert_eq!(s.query, "kucing");
+        assert!(s.results.contains(&"🐱"));
+        assert_eq!(k.typed, "", "the text field stays empty");
+
+        let o = k.tap("del");
+        assert_eq!(o.search.unwrap().query, "kucin");
+        assert!(!o.actions.contains(&Action::Backspace));
+    }
+
+    #[test]
+    fn enter_or_the_emoji_key_closes_the_search() {
+        let mut k = Kb::new(TEXT, 3);
+        k.kb.set_search(true);
+        k.tap("a");
+        let o = k.tap("enter");
+        assert!(o.actions.contains(&Action::ShowEmoji));
+        assert!(!o.actions.iter().any(|a| matches!(a, Action::Editor { .. })));
+        assert_eq!(o.search.map(|s| s.active), Some(false));
+        assert!(!k.kb.searching());
+
+        k.kb.set_search(true);
+        let o = k.tap("emoji");
+        assert!(o.actions.contains(&Action::ShowEmoji));
+        assert!(!k.kb.searching());
+        // Typing goes to the field again.
+        k.tap("b");
+        assert_eq!(k.typed, "b");
+    }
+
+    #[test]
+    fn search_has_no_trackpad_and_a_length_limit() {
+        let mut k = Kb::new(TEXT, 0);
+        k.kb.set_search(true);
+        let (x, y) = k.center(k.idx(" "));
+        k.ev(TouchAction::Down, x, y);
+        let gen = k.kb.gen;
+        k.t += SPACE_HOLD_MS;
+        let o = k.kb.timer("long", gen, k.t);
+        assert_eq!(o.trackpad, None);
+        k.ev(TouchAction::Up, x, y);
+        for _ in 0..60 {
+            k.tap("a");
+        }
+        let o = k.tap("a");
+        assert!(o.search.unwrap().query.chars().count() <= SEARCH_LEN_MAX);
+    }
+
+    #[test]
+    fn a_new_field_closes_the_search() {
+        let mut k = Kb::new(TEXT, 0);
+        k.kb.set_search(true);
+        k.kb.start(field::info(TEXT, 0), 0, 0);
+        assert!(!k.kb.searching());
+        k.kb.set_search(true);
+        k.kb.finish();
+        assert!(!k.kb.searching());
     }
 
     #[test]

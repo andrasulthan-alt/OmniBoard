@@ -142,9 +142,130 @@ pub const CATEGORIES: &[Category] = &[
     },
 ];
 
+/// Most search results returned at once.
+pub const SEARCH_MAX: usize = 120;
+
+/// Lowercase letters and digits only, everything else becomes a space.
+fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'à'..='å' => 'a',
+            'è'..='ë' => 'e',
+            'ì'..='ï' => 'i',
+            'ò'..='ö' => 'o',
+            'ù'..='ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out.trim().to_string()
+}
+
+/// How well one search word matches an emoji's words (0 = not at all).
+fn score_token(token: &str, words: &str) -> u32 {
+    let mut best = 0;
+    for (i, phrase) in words.split('|').enumerate() {
+        // The first two phrases are the emoji's names (English, Indonesian).
+        let name = i < 2;
+        for term in phrase.split(' ') {
+            let s = if term == token {
+                6
+            } else if term.starts_with(token) {
+                4
+            } else if token.len() >= 3 && term.contains(token) {
+                1
+            } else {
+                0
+            };
+            if s > 0 {
+                best = best.max(s + if name { 2 } else { 0 });
+            }
+        }
+    }
+    best
+}
+
+/// Emoji whose English or Indonesian words match `query` ("cat", "kucing",
+/// "bendera indo"...), best matches first. Every word of the query must match.
+pub fn search(query: &str) -> Vec<&'static str> {
+    let q = fold(query);
+    let tokens: Vec<&str> = q.split(' ').filter(|t| !t.is_empty()).collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut hits: Vec<(u32, usize, &'static str)> = Vec::new();
+    for (order, (emoji, words)) in crate::emoji_words::WORDS.iter().enumerate() {
+        let mut total = 0;
+        for t in &tokens {
+            let s = score_token(t, words);
+            if s == 0 {
+                total = 0;
+                break;
+            }
+            total += s;
+        }
+        if total > 0 {
+            hits.push((total, order, emoji));
+        }
+    }
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    hits.into_iter().take(SEARCH_MAX).map(|h| h.2).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_emoji_has_search_words() {
+        let words: std::collections::HashSet<&str> =
+            crate::emoji_words::WORDS.iter().map(|w| w.0).collect();
+        for c in CATEGORIES {
+            for e in c.items() {
+                assert!(words.contains(e), "{e} has no search words");
+            }
+        }
+    }
+
+    #[test]
+    fn search_in_english_and_indonesian() {
+        assert_eq!(search("cat face").first(), Some(&"🐱"));
+        assert!(search("kucing").contains(&"🐱"));
+        assert!(
+            search("Kucing ").contains(&"🐱"),
+            "case and spaces do not matter"
+        );
+        assert_eq!(search("bendera indonesia").first(), Some(&"🇮🇩"));
+        assert!(search("indo").contains(&"🇮🇩"), "word starts work");
+        assert!(search("pizza").contains(&"🍕"));
+        assert!(search("senyum").contains(&"😀"));
+        assert!(search("love").contains(&"❤️"));
+    }
+
+    #[test]
+    fn search_ranks_names_first() {
+        let r = search("fire");
+        assert_eq!(r.first(), Some(&"🔥"));
+        let r = search("api");
+        assert!(r.iter().take(3).any(|e| *e == "🔥"), "{r:?}");
+    }
+
+    #[test]
+    fn search_needs_every_word_and_ignores_junk() {
+        assert!(search("").is_empty());
+        assert!(search("   ").is_empty());
+        assert!(search("!!!").is_empty());
+        assert!(search("zzzqqq").is_empty());
+        assert!(search("cat zzzqqq").is_empty());
+        assert!(search("a").len() <= SEARCH_MAX);
+    }
 
     #[test]
     fn categories_are_filled_and_have_no_duplicates() {

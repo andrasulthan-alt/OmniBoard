@@ -57,6 +57,18 @@ struct Sel {
 }
 
 #[derive(Deserialize)]
+struct SearchArgs {
+    #[serde(default)]
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct Query {
+    #[serde(default)]
+    query: String,
+}
+
+#[derive(Deserialize)]
 struct Press {
     kind: String,
 }
@@ -155,6 +167,16 @@ fn run(op: &str, args: &str) -> Result<Value, String> {
             let out = kb.press(&a.kind);
             with_frame(&kb, out)
         }
+        "kb.search" => {
+            let a: SearchArgs = parse(args)?;
+            let mut kb = keyboard();
+            let out = kb.set_search(a.on);
+            with_frame(&kb, out)
+        }
+        "emoji.search" => {
+            let a: Query = parse(args)?;
+            json!({ "results": emoji::search(&a.query) })
+        }
         "kb.frame" => serde_json::to_value(keyboard().frame()).map_err(|e| e.to_string())?,
         "emoji.categories" => json!({ "categories": emoji::categories() }),
         "emoji.pick" => {
@@ -250,6 +272,8 @@ mod tests {
             r#"{"recent":["😀"],"emoji":"👍","private":true}"#,
         );
         assert_eq!(r["recent"], json!(["😀"]));
+        let r = v("emoji.search", r#"{"query":"kucing"}"#);
+        assert!(r["results"].as_array().unwrap().contains(&json!("🐱")));
         let f = v("field.info", r#"{"input_type":129}"#);
         assert_eq!(f["private"], true);
         assert_eq!(v("core.version", "")["version"], crate::VERSION);
