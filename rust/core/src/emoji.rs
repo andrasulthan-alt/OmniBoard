@@ -201,7 +201,7 @@ pub fn search(query: &str) -> Vec<&'static str> {
         return Vec::new();
     }
     let mut hits: Vec<(u32, usize, &'static str)> = Vec::new();
-    for (order, (emoji, words)) in crate::emoji_words::WORDS.iter().enumerate() {
+    for (order, (emoji, words)) in crate::emoji_words::entries().enumerate() {
         let mut total = 0;
         for t in &tokens {
             let s = score_token(t, words);
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn every_emoji_has_search_words() {
         let words: std::collections::HashSet<&str> =
-            crate::emoji_words::WORDS.iter().map(|w| w.0).collect();
+            crate::emoji_words::entries().map(|w| w.0).collect();
         for c in CATEGORIES {
             for e in c.items() {
                 assert!(words.contains(e), "{e} has no search words");
