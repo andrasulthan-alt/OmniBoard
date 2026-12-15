@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.andrasulthan.omniboard"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.1.0"
+        versionCode = 9
+        versionName = "1.1.1"
     }
 
     signingConfigs {
@@ -36,6 +36,26 @@ android {
                 signingConfigs.getByName("release")
             else
                 signingConfigs.getByName("debug")
+        }
+    }
+
+    // Release builds (gradle -PsplitApks): besides the APK for every phone,
+    // one small APK per phone type that carries only that type's Rust library.
+    // Debug builds (the device test) stay a single APK.
+    splits {
+        abi {
+            isEnable = providers.gradleProperty("splitApks").isPresent
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
+        }
+    }
+
+    packaging {
+        resources {
+            // Kotlin's type descriptions are only read by kotlin-reflect, which
+            // the app does not use.
+            excludes += "kotlin/**"
         }
     }
 
