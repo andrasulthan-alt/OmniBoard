@@ -34,7 +34,8 @@
 
 **Emoji**
 - Tap the smiley key next to `?123`
-- Recent, smileys, nature, food, activity, travel, objects, symbols and flags
+- Slide sideways through recent, smileys, nature, food, activity, travel, objects, symbols and flags, or tap a category icon to jump there
+- Search emoji in English or Indonesian ("cat", "kucing", "bendera indonesia"). The search text is typed with OmniBoard's own keys and never reaches the app
 - Uses your phone's own emoji, so the app stays small. Emoji your phone can't show are hidden
 
 **Space-bar trackpad**
@@ -95,7 +96,7 @@ Releases are signed with this certificate (SHA-256):
 
 ## How it's built
 
-The keyboard's logic is written in Rust (`rust/core`): key layout, which key a finger hits, shift and caps lock, long-press and delete repeat, the space-bar trackpad, when a capital is due, the enter key, password-field detection and the emoji list. It has no Android code in it and is covered by tests that run on any computer.
+The keyboard's logic is written in Rust (`rust/core`): key layout, which key a finger hits, shift and caps lock, long-press and delete repeat, the space-bar trackpad, when a capital is due, the enter key, password-field detection, the emoji list and emoji search. It has no Android code in it and is covered by tests that run on any computer.
 
 The Android part (`app/`, Kotlin) only draws the keys, passes touches to Rust and carries out what Rust answers: type text, delete, move the cursor, vibrate. The two talk through one function (`Native.call`) with JSON. No third-party libraries apart from the Rust crates `serde`, `serde_json` and `jni`.
 
@@ -111,7 +112,7 @@ Every push to `main`:
 - checks and tests the Rust core (`cargo fmt`, `clippy`, `test`)
 - builds it for all four Android CPU types (arm64-v8a, armeabi-v7a, x86_64 and x86), so one APK runs on every phone and tablet with Android 8 or newer, aligned for phones with 16 KB memory pages
 - builds the release APK; publishing a release attaches the signed APK to it
-- runs the device test: emulators with Android 9 (also on a 32-bit x86 CPU), 10, 11, 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji, password, number and search fields, landscape, and that nothing crashed
+- runs the device test: emulators with Android 9 (also on a 32-bit x86 CPU), 10, 11, 12, 13, 14, 15 (also with 16 KB pages) and 16 install the app, switch to OmniBoard and type into a test screen with real taps. It checks capitals, long-press, delete, both symbol pages, enter, the trackpad, emoji (sliding, category icons, search), password, number and search fields, landscape, and that nothing crashed
 
 To build it yourself you need Rust with the Android targets, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), the Android NDK and Gradle:
 
