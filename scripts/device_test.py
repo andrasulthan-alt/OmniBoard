@@ -365,6 +365,75 @@ check("emoji panel types an emoji",
       repr(emoji_typed[-12:]))
 check("abc closes the emoji panel and typing goes on", bool(emoji_a.search(got)), repr(got[-12:]))
 
+# ---------------------------------------------------------------- emoji: slide sideways, search
+
+def last_section():
+    secs = [m for m in messages() if m.startswith("emoji section ")]
+    return int(secs[-1].split()[-1]) if secs else -1
+
+
+page, keys = settle()
+qx, qy = keys.get("text:q", (0, 0))
+ay = keys.get("text:a", (0, 0))[1]
+sx, sy = keys.get("space", (0, 0))
+dpx = max(1.0, (ay - qy) / 54.0)  # one dp in pixels (rows are 54 dp apart)
+width = int(sh("wm size").split()[-1].split("x")[0]) if "x" in sh("wm size") else 1080
+if width > 2 * sx + 200:  # landscape-proof: the screen is as wide as twice the space key centre
+    width = 2 * sx
+
+for _ in range(3):
+    shown = emoji_shown()
+    tap_keys(["emoji"], keys)
+    if wait(lambda: emoji_shown() > shown, 8.0):
+        break
+time.sleep(1.0)
+start = last_section()
+for _ in range(3):
+    sh(f"input swipe {int(width * 0.85)} {ay} {int(width * 0.1)} {ay} 250")
+    time.sleep(0.4)
+time.sleep(1.0)
+shot("04-emoji-slid")
+check("emoji slide sideways to the next categories", last_section() > max(start, 0),
+      f"section {start} -> {last_section()}")
+# The last category icon (flags), bottom row, right before delete.
+tabs_left, tabs_right = 56 * dpx, width - 56 * dpx
+tab_w = (tabs_right - tabs_left) / 9.0  # 8 categories + recent
+tap(int(tabs_right - tab_w / 2), int(sy + 4 * dpx))
+check("category icon jumps to its emoji", bool(wait(lambda: last_section() >= 7, 6.0)),
+      f"section {last_section()}")
+
+def search_log():
+    s = [m for m in messages() if m.startswith("search ")]
+    return s[-1] if s else ""
+
+
+shown_search = sum(1 for m in messages() if m == "search shown")
+tap(width // 2, int(qy - 8 * dpx))
+check("search box opens the emoji search",
+      bool(wait(lambda: sum(1 for m in messages() if m == "search shown") > shown_search, 8.0)))
+page, keys = settle()
+before_text = text("main")
+tap_keys(letters("kucing"), keys)
+found = wait(lambda: search_log().startswith('search "kucing"') and search_log(), 10.0) or search_log()
+check("typing searches emoji (kucing)", found.startswith('search "kucing"') and int(found.split()[-1]) > 0,
+      found)
+check("search text does not reach the app", text("main") == before_text, repr(text("main")[-8:]))
+shot("05-emoji-search")
+# First result: the line just above the keys.
+tap(int(30 * dpx), int(qy - 56 * dpx))
+got = wait(lambda: len(text("main")) > len(before_text) and text("main")) or text("main")
+check("tapping a search result types it", len(got) > len(before_text)
+      and any(ord(c) > 0x2000 for c in got[len(before_text):]), repr(got[-6:]))
+shown = emoji_shown()
+tap_keys(["enter"], keys)
+check("enter closes the search", bool(wait(lambda: emoji_shown() > shown, 8.0)))
+time.sleep(0.8)
+tap_keys(["symbols"], keys)
+time.sleep(0.8)
+tap_keys(["text:b"], keys)
+got = wait(lambda: text("main").endswith("b") and text("main")) or text("main")
+check("back to letters after the search", got.endswith("b"), repr(got[-6:]))
+
 # ---------------------------------------------------------------- other fields
 
 page, keys = focus("pass")
